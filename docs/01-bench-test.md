@@ -85,9 +85,8 @@ for step 3.
     NoLongerEvil builds its x-loader from). Base: `Backplate-2.7`, base software `4.2.8/3.1`,
     serial `02BA…`.
   - Power: battery 3.717 V; Voc / Vin / Iin n/a (no HVAC power, no USB). Wi-Fi not connected.
-  - Sensors: current temp 73.3 °F, target 68.0 °F, rel. humidity **83 %** (implausibly high
-    for a heated room in November; sensor drift/contamination or a stale reading — check
-    against a known hygrometer), Activity "Long 1", ALS visible 392, ALS infrared 64.
+  - Sensors: current temp 73.3 °F, target 68.0 °F, rel. humidity **83 %** (Brian had just
+    breathed on it, so the humidity sensor responds), Activity "Long 1", ALS visible 392, ALS infrared 64.
   - After removing the base and plugging USB back in, the menus still work.
 
 ### What this tells us
