@@ -1,0 +1,84 @@
+# Nest smart base: ESP32-S3 that replaces the Nest Gen 2 backplate.
+# Starter config. Pins are placeholders until the board and wiring are chosen.
+# See docs/04-smart-base.md.
+
+substitutions:
+  name: nest-base
+  friendly_name: Nest Base
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+
+logger:
+  # Keep the hardware UARTs free for the radar and the Nest link.
+  hardware_uart: USB_SERIAL_JTAG
+
+api:
+  encryption:
+    key: !secret nest_base_api_key
+
+ota:
+  - platform: esphome
+    password: !secret nest_base_ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "Nest Base Fallback"
+
+captive_portal:
+
+i2c:
+  sda: GPIO8   # placeholder
+  scl: GPIO9   # placeholder
+
+uart:
+  - id: radar_uart
+    tx_pin: GPIO17   # placeholder
+    rx_pin: GPIO18   # placeholder
+    baud_rate: 256000
+    parity: NONE
+    stop_bits: 1
+  # Link to the Nest display unit over the 20-pin connector.
+  # Pins, voltage level and baud are unknown until the connector is mapped.
+  # - id: nest_uart
+  #   tx_pin: GPIO43
+  #   rx_pin: GPIO44
+  #   baud_rate: 115200
+
+ld2410:
+  uart_id: radar_uart
+
+sensor:
+  - platform: sht4x
+    temperature:
+      name: Temperature
+    humidity:
+      name: Humidity
+    update_interval: 30s
+
+  - platform: bh1750
+    name: Illuminance
+    update_interval: 10s
+
+  - platform: ld2410
+    moving_distance:
+      name: Moving distance
+    still_distance:
+      name: Still distance
+
+binary_sensor:
+  - platform: ld2410
+    has_target:
+      name: Presence
+    has_moving_target:
+      name: Motion
+    has_still_target:
+      name: Still presence
