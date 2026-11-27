@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Copy the ARM build to the Nest and run it in the foreground.
 # Usage: NEST=192.168.1.50 scripts/deploy.sh [nest-ha args...]
-# MQTT settings come from NEST_HA_HOST/PORT/USER/PASS in your shell.
+# MQTT settings come from .env (copy .env.example) or NEST_HA_* in your shell.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+[ -f "$ROOT/.env" ] && set -a && . "$ROOT/.env" && set +a   # MQTT settings (gitignored)
 : "${NEST:?set NEST=<nest ip>}"
 DEST="${DEST:-/tmp/nest-ha}"   # /tmp until we know which partition persists
 
