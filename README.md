@@ -20,7 +20,7 @@ See [docs/PLAN.md](docs/PLAN.md) for the roadmap and current status.
 | 2 | Set up flashing (Ubuntu live USB, or WSL + usbipd) | Guide ready ([guide](docs/02-flashing.md)) |
 | 3 | Flash NoLongerEvil, confirm Wi-Fi + SSH | Guide ready (same doc) |
 | 4 | Cross toolchain + custom app (sensors, MQTT, then UI) | Toolchain ready; app builds for ARM and works in sim mode ([guide](docs/03-toolchain.md)) |
-| 5 | HA side: MQTT broker, entities, dashboards, automations | Mosquitto app + MQTT integration installed 2026-11-27; Nest login pending |
+| 5 | HA side: MQTT broker, entities, dashboards, automations | Mosquitto + MQTT integration set up; sim app verified end-to-end in HA (2026-11-27) |
 
 ## Layout
 
