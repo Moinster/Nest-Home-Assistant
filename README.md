@@ -1,0 +1,50 @@
+# Nest HA
+
+Turn a Nest Learning Thermostat **Gen 2 (model 02A)** into a USB-powered Home Assistant
+sensor + control puck. It is **not** connected to HVAC.
+
+- Reports temperature, humidity, motion/occupancy and light level to HA.
+- Uses the round display, rotary ring and click as a physical controller for HA
+  (lights, scenes, volume, ...).
+
+Built on top of [NoLongerEvil](https://github.com/codykociemba/NoLongerEvil-Thermostat)
+(custom x-loader / U-Boot / kernel flashed over the OMAP USB boot interface).
+
+## Status
+
+See [docs/PLAN.md](docs/PLAN.md) for the roadmap and current status.
+
+| Step | What | Status |
+|---|---|---|
+| 1 | Bench test: does the backplate work on USB power only? | **Waiting on Brian** ([guide](docs/01-bench-test.md)) |
+| 2 | Set up flashing (Ubuntu live USB, or WSL + usbipd) | Guide ready ([guide](docs/02-flashing.md)) |
+| 3 | Flash NoLongerEvil, confirm Wi-Fi + SSH | Guide ready (same doc) |
+| 4 | Cross toolchain + custom app (sensors, MQTT, then UI) | Toolchain + app skeleton ready ([guide](docs/03-toolchain.md)) |
+| 5 | HA side: MQTT broker, entities, dashboards, automations | Not started (HA has no MQTT integration yet) |
+
+## Layout
+
+```
+docs/          Plan, hardware notes, step-by-step guides
+app/           nest-ha: the on-device Linux app (C, no external deps)
+  src/           main loop, minimal MQTT client, HA discovery, sensor backends
+toolchain/     Docker image with the same ARM toolchain NoLongerEvil uses
+scripts/       Helper scripts (build, deploy over SSH)
+```
+
+## Quick start (development on the PC)
+
+The app has a `sim` backend that fakes sensors, so the MQTT/HA side can be built and
+tested before the thermostat is ever flashed:
+
+```bash
+cd app
+make                      # host build
+./build/nest-ha --backend sim --host <broker-ip> --user <u> --pass <p>
+```
+
+Cross-compile for the Nest:
+
+```bash
+./scripts/build-arm.sh    # builds app/build-arm/nest-ha inside Docker
+```

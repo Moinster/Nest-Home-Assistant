@@ -1,0 +1,55 @@
+# Hardware notes — Nest Learning Thermostat Gen 2 (02A)
+
+Legend: **[known]** confirmed from a source, **[belief]** Brian's understanding / common
+claim not yet verified on this unit, **[todo]** to measure.
+
+## Facts
+
+- **[known]** TI OMAP3-family ARM SoC (Cortex-A8). NoLongerEvil ships a separate
+  `x-load-gen2.bin` for Gen 2 and a shared `u-boot.bin` + `uImage`.
+- **[known]** In USB boot mode the SoC enumerates as TI `0451:d00e`; NoLongerEvil's
+  `omap_loader` pushes x-loader → U-Boot → kernel over it.
+- **[known]** NoLongerEvil's userland toolchain is CodeSourcery `arm-2008q3`
+  `arm-none-linux-gnueabi` (ARM EABI, soft-float). Kernel built from
+  `gtvhacker_defconfig` (old 2.6.x kernel from Nest's open-source drop).
+- **[known]** With `--enable-root-access` the image installs dropbear SSH; root password
+  is `nolongerevil` (change it after first login).
+- **[known]** Google ended Nest Gen 1/2 cloud support on 2025-10-25.
+- **[belief]** Temp/humidity sensor and a small MCU live in the backplate; display unit
+  talks to it over UART. Backplate also handles the HVAC relays and power harvesting.
+- **[belief]** Display unit has: round LCD, rotary ring (optical/magnetic encoder), click
+  switch, proximity/motion sensors, ambient light sensor, 2.4 GHz Wi-Fi, Li-ion battery,
+  micro-USB port on the back.
+
+## Exploration checklist (after flashing, over SSH)
+
+Run these and paste the output into `docs/device-inventory.md`:
+
+```sh
+uname -a; cat /proc/cpuinfo; cat /proc/meminfo | head -3
+cat /proc/cmdline
+ls -l /dev/tty* /dev/input/ /dev/fb* 2>/dev/null
+cat /proc/bus/input/devices
+cat /sys/class/graphics/fb0/virtual_size /sys/class/graphics/fb0/bits_per_pixel
+ls /sys/bus/i2c/devices/ ; ls /sys/bus/iio/devices/ 2>/dev/null
+find /sys -name '*lux*' -o -name '*als*' -o -name '*prox*' 2>/dev/null | head
+ps w                       # find Nest's main app and anything holding a ttyO*
+ls -l /proc/*/fd 2>/dev/null | grep ttyO
+cat /etc/inittab; ls /etc/init.d/
+df -h; mount
+```
+
+Things to identify:
+
+| Item | How | Result |
+|---|---|---|
+| Backplate UART device | which `/dev/ttyO*` Nest's app holds open | [todo] |
+| UART baud/framing | `stty -F /dev/ttyOx -a` while app runs | [todo] |
+| Ring encoder input | `/proc/bus/input/devices`, then `hexdump /dev/input/eventN` while turning | [todo] |
+| Click input | same as above, while pressing | [todo] |
+| Proximity / PIR | input device or sysfs/i2c | [todo] |
+| Ambient light | sysfs/i2c | [todo] |
+| Framebuffer | size, bpp, rotation | [todo] |
+| Nest app startup | init script / inittab entry to disable | [todo] |
+| Free flash / RAM | `df -h`, `free` | [todo] |
+| Battery / charger state | sysfs power_supply | [todo] |

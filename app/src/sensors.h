@@ -1,0 +1,39 @@
+/* Hardware abstraction: sensor readings and input events.
+ * Backends: "sim" (fake data, for PC testing) and "nest" (real device, WIP). */
+#ifndef NEST_HA_SENSORS_H
+#define NEST_HA_SENSORS_H
+
+typedef struct {
+    double temperature_c; /* NaN if unavailable */
+    double humidity_pct;  /* NaN if unavailable */
+    double illuminance_lx;/* NaN if unavailable */
+    int occupancy;        /* 1 = motion/presence, 0 = clear, -1 = unknown */
+} sensor_state;
+
+typedef enum {
+    EV_NONE = 0,
+    EV_ROTATE,      /* value = signed detents, + = clockwise */
+    EV_CLICK,
+    EV_LONG_PRESS
+} input_event_type;
+
+typedef struct {
+    input_event_type type;
+    int value;
+} input_event;
+
+typedef struct backend backend;
+struct backend {
+    const char *name;
+    int  (*open)(backend *b, const char *arg);
+    /* Refresh readings; returns 0 on success. */
+    int  (*poll_sensors)(backend *b, sensor_state *out);
+    /* Return next pending input event (type EV_NONE when none). Non-blocking. */
+    int  (*next_event)(backend *b, input_event *ev);
+    void (*close)(backend *b);
+    void *priv;
+};
+
+backend *backend_get(const char *name);
+
+#endif
