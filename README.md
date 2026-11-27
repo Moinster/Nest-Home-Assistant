@@ -19,7 +19,7 @@ See [docs/PLAN.md](docs/PLAN.md) for the roadmap and current status.
 | 1 | Bench test: does the backplate work on USB power only? | **Waiting on Brian** ([guide](docs/01-bench-test.md)) |
 | 2 | Set up flashing (Ubuntu live USB, or WSL + usbipd) | Guide ready ([guide](docs/02-flashing.md)) |
 | 3 | Flash NoLongerEvil, confirm Wi-Fi + SSH | Guide ready (same doc) |
-| 4 | Cross toolchain + custom app (sensors, MQTT, then UI) | Toolchain + app skeleton ready ([guide](docs/03-toolchain.md)) |
+| 4 | Cross toolchain + custom app (sensors, MQTT, then UI) | Toolchain ready; app builds for ARM and works in sim mode ([guide](docs/03-toolchain.md)) |
 | 5 | HA side: MQTT broker, entities, dashboards, automations | Not started (HA has no MQTT integration yet) |
 
 ## Layout

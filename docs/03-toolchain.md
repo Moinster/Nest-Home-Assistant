@@ -16,6 +16,16 @@ Consequences:
 scripts/build-arm.sh          # first run builds the Docker image (~1-2 min)
 ```
 
+Verified 2026-11-27: the ARM build compiles with no warnings and produces
+`ELF 32-bit LSB executable, ARM, EABI5, dynamically linked, /lib/ld-linux.so.3, for GNU/Linux 2.6.14`.
+The host build was run in `--backend sim` mode against a Mosquitto test broker: discovery
+for all 5 entities, `online`/`offline` availability, state updates and ring events all
+published correctly.
+
+Note: the 32-bit 2008 compiler fails with "Value too large for defined data type" when
+reading files straight off Docker Desktop's Windows bind mount, so `build-arm.sh` copies
+the sources into the container first.
+
 Fallback if the device's glibc ever gets in the way: a static musl build
 (`arm-linux-musleabi` from musl.cc). Not set up yet.
 
