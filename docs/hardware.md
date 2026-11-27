@@ -15,6 +15,10 @@ claim not yet verified on this unit, **[todo]** to measure.
 - **[known]** With `--enable-root-access` the image installs dropbear SSH; root password
   is `nolongerevil` (change it after first login).
 - **[known]** Google ended Nest Gen 1/2 cloud support on 2025-10-25.
+- **[known, bench test B]** Display `Display-2.8` sw `5.9.4-5`; base `Backplate-2.7` sw
+  `4.2.8/3.1`. With no HVAC wires and no USB, the backplate MCU is powered by the display
+  unit over the 20-pin connector and talks to it (reports its version). Ambient light
+  (visible + IR) and activity/proximity come from the display unit.
 - **[belief]** Temp/humidity sensor and a small MCU live in the backplate; display unit
   talks to it over UART. Backplate also handles the HVAC relays and power harvesting.
 - **[belief]** Display unit has: round LCD, rotary ring (optical/magnetic encoder), click

@@ -78,3 +78,29 @@ for step 3.
   display to its base". No temperature, no menus. Stock software refuses to run without a
   base, so Test A can't show whether the display has its own temp sensor. Not a blocker
   for the custom app. PC sees it as Nest Labs `2464:0002` (mass storage), serial `02AA…`.
+- **2026-11-27, Test B (on original backplate, no wires, battery only — USB port is
+  blocked when mounted):** E2 "no power wires", all terminals grey. It still booted fully
+  and Technical Info works:
+  - Display: `Display-2.8`, software `5.9.4-5` (same release as the Nest open-source drop
+    NoLongerEvil builds its x-loader from). Base: `Backplate-2.7`, base software `4.2.8/3.1`,
+    serial `02BA…`.
+  - Power: battery 3.717 V; Voc / Vin / Iin n/a (no HVAC power, no USB). Wi-Fi not connected.
+  - Sensors: current temp 73.3 °F, target 68.0 °F, rel. humidity **83 %** (implausibly high
+    for a heated room in November; sensor drift/contamination or a stale reading — check
+    against a known hygrometer), Activity "Long 1", ALS visible 392, ALS infrared 64.
+  - After removing the base and plugging USB back in, the menus still work.
+
+### What this tells us
+
+1. **The backplate MCU powers up from the display unit through the 20-pin connector** with
+   no HVAC wires and no USB (display on its own battery). So one or more connector pins
+   carry power display → base, and the base answers over the serial link (it reported its
+   model and firmware version). Our ESP32 base does not need a 24 VAC supply.
+2. **Ambient light (visible + IR) and the activity/proximity sensor are reported by the
+   display's own sensors** → our Linux app can read them directly.
+3. **The USB port is blocked when mounted on the stock backplate** → the smart base must
+   leave room for the micro-USB plug (or, later, feed power through the connector).
+4. **Temp/humidity location is still open.** Next check (Test C2): display alone on USB,
+   Settings → Technical Info → Sensors. If temperature/humidity still show and change when
+   you breathe on it, the sensor is in the display; if they disappear or freeze, it's in
+   the backplate.
