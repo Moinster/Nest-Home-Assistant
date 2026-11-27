@@ -71,3 +71,10 @@ Copy this table into a reply (or attach the photos):
 
 Also check now: is there a **2.4 GHz WPA2** Wi-Fi network the Nest can join? It's needed
 for step 3.
+
+## Results
+
+- **2026-11-27, Test A (display alone on USB):** screen only shows "please attach the
+  display to its base". No temperature, no menus. Stock software refuses to run without a
+  base, so Test A can't show whether the display has its own temp sensor. Not a blocker
+  for the custom app. PC sees it as Nest Labs `2464:0002` (mass storage), serial `02AA…`.
