@@ -36,6 +36,11 @@ app as the screen, ring and click. A new base with an ESP32 replaces Nest's back
    them is needed at first. The 20-pin connector becomes an optional later upgrade
    (single cable, serial instead of Wi-Fi).
 
+**24 V DC instead of AC?** Not recommended. Nest specifies 24 V AC on R–C, and the backplate
+senses AC on each terminal (analog mux), so DC may cause wiring errors or odd power-stealing
+behaviour. To run the stock backplate standalone, use a plug-in 24 V AC transformer
+(≥20 VA) on Rh (or Rc) + C.
+
 **Measuring header pitch without calipers:** ruler along one row of 10 pins, first to last
 pin centre: ~11.4 mm → 1.27 mm pitch, ~18 mm → 2.0 mm, ~23 mm → 2.54 mm.
 
