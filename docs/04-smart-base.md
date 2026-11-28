@@ -26,6 +26,19 @@ app as the screen, ring and click. A new base with an ESP32 replaces Nest's back
 - The display unit contains a Li-ion battery and charger. Some pins very likely carry
   battery/charging power from the base. **Never short or back-feed pins until mapped.**
 
+## Power options considered (2026-11-27)
+
+1. **Stock backplate + 24 V AC transformer on Rh/C.** Works as Nest designed, but needs a
+   second 5 V supply for the ESP32, and getting the SHT20 into our app means decoding
+   Nest's STM32 protocol. The ESP32 can't feed the terminals (they expect 24 V AC).
+2. **USB-powered display + ESP32 base with its own sensors (recommended).** One 5 V
+   supply split to both. Display and ESP32 both talk to HA over Wi-Fi, so no wire between
+   them is needed at first. The 20-pin connector becomes an optional later upgrade
+   (single cable, serial instead of Wi-Fi).
+
+**Measuring header pitch without calipers:** ruler along one row of 10 pins, first to last
+pin centre: ~11.4 mm → 1.27 mm pitch, ~18 mm → 2.0 mm, ~23 mm → 2.54 mm.
+
 ## Power plan
 
 **Phase 1 (safe, use now):** don't power anything through the 20-pin connector.
