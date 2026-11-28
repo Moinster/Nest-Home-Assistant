@@ -62,6 +62,12 @@ correctly before we kill Nest's app.
 
 ## Decisions log
 
+- 2026-11-28: **Stock backplate first, ESP32 later.** Brian will run the Nest on its own
+  backplate powered by a 24 V AC transformer on Rh + C, flash NoLongerEvil, and build the
+  custom interface on that. The ESP32 base is parked. Consequence: temp/humidity come from
+  the backplate's SHT20 via its STM32, so decoding the display ↔ backplate serial protocol
+  is back in scope (observe Nest's app traffic over SSH before replacing it).
+
 - 2026-11-27: Hardware option A: ESP32 smart base replaces the backplate. Phase 1 power is
   the display's own micro-USB + ESP32 from the same 5 V supply (shared ground only);
   powering through the 20-pin connector waits until it's mapped.
