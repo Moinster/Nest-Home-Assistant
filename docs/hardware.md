@@ -5,7 +5,7 @@ claim not yet verified on this unit, **[todo]** to measure.
 
 ## Facts
 
-- **[known]** TI OMAP3-family ARM SoC (Cortex-A8). NoLongerEvil ships a separate
+- **[known]** TI AM3703 (OMAP3-family, Cortex-A8). NoLongerEvil ships a separate
   `x-load-gen2.bin` for Gen 2 and a shared `u-boot.bin` + `uImage`.
 - **[known]** In USB boot mode the SoC enumerates as TI `0451:d00e`; NoLongerEvil's
   `omap_loader` pushes x-loader → U-Boot → kernel over it.
@@ -28,9 +28,34 @@ claim not yet verified on this unit, **[todo]** to measure.
   - The **20-pin display connector**: a 2×10 female header, bottom centre.
   - Power-harvesting/regulator parts (inductor, three electrolytic caps), FETs/relay
     drivers for the HVAC terminals, and the 10 spring terminals.
-- **[belief]** Display unit has: round LCD, rotary ring (optical/magnetic encoder), click
-  switch, proximity/motion sensors, ambient light sensor, 2.4 GHz Wi-Fi, Li-ion battery,
-  micro-USB port on the back.
+- **[known, iFixit teardown]** Display unit internals
+  ([iFixit Gen 2 teardown](https://www.ifixit.com/Teardown/Nest+Learning+Thermostat+2nd+Generation+Teardown/13818)):
+  - **SoC:** TI **AM3703** Sitara (Cortex-A8, OMAP3-family). **PMIC/USB:** TI TPS65921B.
+  - **RAM:** Samsung K4X51163PK, 512 Mb = **64 MB**. **Flash:** Micron MT29F2G16, 2 Gb = **256 MB NAND**.
+    Budget accordingly: LVGL + our app must stay small.
+  - **Wi-Fi:** TI **WL1270B**, 802.11 b/g/n, 2.4 GHz only.
+  - **802.15.4 radio:** Silicon Labs/Ember **EM357** (Zigbee/Thread-class SoC) with a
+    Skyworks 2436L front-end. Nest used it for its own mesh. Possible future use as a
+    Zigbee/Thread radio, but it runs its own firmware, so that would be a separate project.
+  - **Display:** round 24-bit colour LCD, **320 × 320**, only the visible circle populated.
+  - **Ring:** Avago **ADBM-A350** optical finger-navigation sensor that watches the inside of
+    the steel ring (like an optical mouse). Expect it to appear as relative motion
+    (probably an input device, or I2C/SPI read by Nest's app).
+  - **Click:** the whole display assembly presses a ribbon-cable-mounted button on the rear panel.
+  - **Motion:** a small board with **two PIR-style motion sensors (long and short range)**,
+    150° field of view, behind a Fresnel-lens IR window under the screen. It rests on four
+    screw posts that are also its contacts. These match "Activity: Long 1" in Technical Info.
+  - **Ambient light:** visible + IR (Technical Info "ALS vis./infra.").
+  - **Battery:** Li-ion **3.7 V, 568 mAh (2.1 Wh)**, user-replaceable with the included
+    screwdriver, plugged into the board.
+  - **Back panel:** micro-USB port (charging, and the OMAP USB boot used for flashing) and the
+    proprietary **20-pin connector**, linked to the main board by a ribbon cable. The rear
+    panel comes off with a few screws, which gives another way to reach the 20-pin signals
+    for mapping.
+- **[known, iFixit]** Backplate also has a TI LW051A 8-channel analog mux (wire sensing),
+  besides the STM32L151VB and SHT20.
+- **[todo]** Outer dimensions (diameter, depth), back recess size and micro-USB position.
+  iFixit gives none of these; they're needed for the stand.
 
 ## Exploration checklist (after flashing, over SSH)
 
