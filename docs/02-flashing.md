@@ -17,6 +17,25 @@ We want a firmware **built with root access** (`--enable-root-access`), because 
 development is over SSH. The release AppImage's installer has a setup step for this; if
 it doesn't offer root SSH, build the firmware ourselves (below).
 
+## Before flashing: NoLongerEvil server in Home Assistant
+
+We use NoLongerEvil's self-hosted server as a Home Assistant app, so the Nest never talks
+to a third-party cloud. (Docs: <https://docs.nolongerevil.com/self-hosted/installation>.)
+Requires Home Assistant OS and the Mosquitto broker (already installed).
+
+1. Settings → Apps → App store → ⋮ → Repositories → add
+   `https://github.com/codykociemba/NoLongerEvil-HomeAssistant`
+2. Install **NoLongerEvil HomeAssistant**.
+3. **Before starting**, Configuration tab: set `api_origin` to `http://192.168.68.94:9543`
+   (HA's LAN IP; the Nest can't resolve `homeassistant.local`). Save.
+4. Start it; enable Start on boot + Watchdog.
+
+The installer later finds this server on port 9543; choose **Self-Hosted** and confirm
+`http://192.168.68.94:9543`.
+
+Also needed for this step: the Ubuntu live USB stick (8 GB+), a **data** micro-USB cable
+(not charge-only), and a 2.4 GHz WPA2 Wi-Fi network for the Nest.
+
 ## Option A (preferred) — Ubuntu live USB
 
 1. Make an Ubuntu 24.04 live USB (Rufus or balenaEtcher on Windows).
@@ -35,9 +54,11 @@ it doesn't offer root SSH, build the firmware ourselves (below).
      | sudo tee /etc/udev/rules.d/99-nest-dfu.rules
    sudo udevadm control --reload-rules
    ```
-5. Run the AppImage and follow its steps. Choose **Gen 2**. For hosting mode, pick
-   **Self-hosted (Home Assistant)** or cloud — it doesn't matter much for us since we'll
-   replace Nest's app later; self-hosted keeps it off third-party servers.
+5. Run the AppImage and follow its steps. Choose **Gen 2**. Hosting mode:
+   **Self-hosted (Home Assistant)**, server `http://192.168.68.94:9543`.
+   **SSH Access step: choose to keep SSH with a password** (not "Disable SSH"). We need
+   root SSH for all later development. Use a strong password and store it in a password
+   manager; the installer replaces the default `nolongerevil` password with it.
 6. When it says to, connect the Nest by micro-USB **directly to a motherboard port** (not a
    hub) and reboot it by **pressing and holding the display ~10–15 s** until it reboots
    (the installer's own wording).

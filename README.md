@@ -33,6 +33,7 @@ See [docs/PLAN.md](docs/PLAN.md) for the roadmap and current status.
 docs/          Plan, hardware notes, step-by-step guides
 app/           nest-ha: the on-device Linux app (C, no external deps)
   src/           main loop, minimal MQTT client, HA discovery, sensor backends
+stand/         Parametric OpenSCAD desk stand + sensor base (draft, needs measurements)
 esphome/       ESPHome config for the ESP32 smart base
 toolchain/     Docker image with the same ARM toolchain NoLongerEvil uses
 scripts/       Helper scripts (build, deploy over SSH)

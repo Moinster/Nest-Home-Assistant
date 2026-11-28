@@ -39,6 +39,21 @@ app as the screen, ring and click. A new base with an ESP32 replaces Nest's back
 **Measuring header pitch without calipers:** ruler along one row of 10 pins, first to last
 pin centre: ~11.4 mm → 1.27 mm pitch, ~18 mm → 2.0 mm, ~23 mm → 2.54 mm.
 
+## USB supply (decided: option 2)
+
+One 5 V supply feeds both. Budget: ESP32-S3 + LD2410C + sensors ≈ 0.3–0.5 A peak; the Nest
+display charging ≈ 0.5–1 A. A **5 V / 2.4 A or better** supply is plenty.
+
+- **Simplest:** any decent 2-port USB-A wall charger (5 V, ≥2.4 A total) with two short
+  cables: USB-A → **micro-USB (data-capable not required)** for the Nest, USB-A → USB-C for
+  the ESP32. Two cables run into the stand.
+- **Single cable (cleaner):** a USB-C wall charger (any phone charger; it supplies 5 V by
+  default without PD negotiation) into a **USB-C breakout/panel socket** in the stand.
+  Inside, 5 V and GND go to the ESP32's 5V pin and to a short **micro-USB pigtail** for the
+  Nest. Use a breakout that has the 5.1 kΩ CC resistors, or many chargers won't turn on.
+
+Avoid cheap no-name chargers: noisy 5 V upsets the radar and the SHT45 readings.
+
 ## Power plan
 
 **Phase 1 (safe, use now):** don't power anything through the 20-pin connector.
