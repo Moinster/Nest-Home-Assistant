@@ -19,6 +19,9 @@ app as the screen, ring and click. A new base with an ESP32 replaces Nest's back
   [Google support](https://support.google.com/googlehome/answer/9246551?hl=en)).
 - The Gen 2 backplate has its own electronics (MCU, power harvesting, relays), not just
   pass-through wiring.
+- Backplate opened 2026-11-27: STM32L151 MCU, Sensirion SHT20 temp/humidity sensor, 2×10
+  female header for the display (see [hardware.md](hardware.md)). The display unit powers
+  this board through the connector when there are no HVAC wires (bench test B).
 - **No public pinout found** (searched 2026-11-27). We have to map the 20 pins ourselves.
 - The display unit contains a Li-ion battery and charger. Some pins very likely carry
   battery/charging power from the base. **Never short or back-feed pins until mapped.**
@@ -72,23 +75,39 @@ we'll need a level shifter (e.g. a TXS0102 / BSS138 board) between them.
 
 ## Using the Nest's own sensors too
 
-Which ones survive depends on where they live:
+Confirmed: temp + humidity are the backplate's **SHT20**; ambient light and
+activity/proximity are in the display unit.
 - **In the display unit** (proximity/PIR, ambient light, possibly a temperature sensor):
   kept. Our Linux app reads them and publishes over MQTT as planned.
-- **In the backplate** (believed: the temp/humidity sensor and its MCU): replacing the
-  backplate removes them. Options: (a) the base's SHT4x replaces them (more accurate,
-  recommended), or (b) keep Nest's backplate PCB inside the stand and let the ESP32 talk
-  to it. (b) means decoding Nest's backplate protocol, the thing option A was meant to
-  avoid, so only if we really want its readings.
+- **In the backplate (the SHT20):** replacing the backplate removes it. Options:
+  (a) **SHT45 on the ESP32 base (recommended).** Same Sensirion family, same I2C bus style,
+  newer and more accurate, and on a cheap breakout. (b) Reuse the SHT20 itself on the
+  ESP32's I2C bus. It works electrically (3.3 V I2C), but it's a tiny DFN chip that would
+  have to be desoldered or tapped off the old board. Not worth it. (c) Keep Nest's backplate
+  PCB in the stand and have the ESP32 talk to its STM32. That means decoding Nest's
+  protocol, which option A avoids.
+- **Design lesson from Nest:** they put the SHT20 on a cut-out tongue at the board edge,
+  away from the regulator and MCU. Our base should do the same: SHT45 at the bottom edge,
+  away from the ESP32, with its own vent slots.
 
-Bench test C (warming the backplate vs. the display) tells us which is which.
+## Next: map the connector from the backplate side
+
+The backplate is open, which makes mapping easier than probing the display:
+1. Photograph the **back** of the backplate PCB (the side facing the wall).
+2. With the board unpowered, use continuity mode from each of the 20 header pins to:
+   ground (big copper / the negative leg of an electrolytic cap), the STM32's pins, the
+   SHT20's pins and the regulator output. A pin that reaches the STM32's UART pins is the
+   serial link; a pin that reaches the regulator's input or output is power.
+3. Then measure voltages on the **display side** (step 3 below) to confirm direction and
+   levels.
 
 ## Starter parts list
 
 | Part | Why | Notes |
 |---|---|---|
 | ESP32-S3 dev board (e.g. ESP32-S3-DevKitC or a small "Super Mini") | brain, ESPHome | S3 has native USB and plenty of pins; a classic ESP32 also works |
-| Sensirion SHT45 (or SHT41) breakout, I2C | temperature + humidity | mount away from the ESP32 and display (self-heating) |
+| Sensirion SHT45 (or SHT41) breakout, I2C | temperature + humidity (replaces the backplate's SHT20) | mount at the base's bottom edge, away from the ESP32 (self-heating) |
+| 2×10 header matching the backplate's | mates with the display unit | measure pitch (likely 2.0 mm or 1.27 mm) with calipers |
 | HLK-LD2410C mmWave radar | real presence (not just motion) | UART; ESPHome has a native `ld2410` component |
 | BH1750 or VEML7700 breakout, I2C | ambient light (lux) | optional if the Nest's ALS works well |
 | USB-C breakout / 5 V supply + split | single power input | 5 V 2 A is plenty |

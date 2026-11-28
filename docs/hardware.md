@@ -19,8 +19,15 @@ claim not yet verified on this unit, **[todo]** to measure.
   `4.2.8/3.1`. With no HVAC wires and no USB, the backplate MCU is powered by the display
   unit over the 20-pin connector and talks to it (reports its version). Ambient light
   (visible + IR) and activity/proximity come from the display unit.
-- **[belief]** Temp/humidity sensor and a small MCU live in the backplate; display unit
-  talks to it over UART. Backplate also handles the HVAC relays and power harvesting.
+- **[known, backplate opened 2026-11-27]** ([photo](photos/backplate-front.jpg)) The
+  backplate PCB carries:
+  - **ST STM32L151** microcontroller (marked "32L151 VBH6"), the "Backplate-2.7" firmware.
+  - **Sensirion SHT20** temperature/humidity sensor (I2C) at U6, on a small tongue at the
+    bottom edge, cut away from the rest of the board for thermal isolation. So **temp +
+    humidity live in the backplate**, not the display.
+  - The **20-pin display connector**: a 2×10 female header, bottom centre.
+  - Power-harvesting/regulator parts (inductor, three electrolytic caps), FETs/relay
+    drivers for the HVAC terminals, and the 10 spring terminals.
 - **[belief]** Display unit has: round LCD, rotary ring (optical/magnetic encoder), click
   switch, proximity/motion sensors, ambient light sensor, 2.4 GHz Wi-Fi, Li-ion battery,
   micro-USB port on the back.
