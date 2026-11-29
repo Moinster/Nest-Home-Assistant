@@ -79,13 +79,13 @@ Things to identify:
 
 | Item | How | Result |
 |---|---|---|
-| Backplate UART device | which `/dev/ttyO*` Nest's app holds open | [todo] |
-| UART baud/framing | `stty -F /dev/ttyOx -a` while app runs | [todo] |
-| Ring encoder input | `/proc/bus/input/devices`, then `hexdump /dev/input/eventN` while turning | [todo] |
-| Click input | same as above, while pressing | [todo] |
-| Proximity / PIR | input device or sysfs/i2c | [todo] |
-| Ambient light | sysfs/i2c | [todo] |
-| Framebuffer | size, bpp, rotation | [todo] |
-| Nest app startup | init script / inittab entry to disable | [todo] |
-| Free flash / RAM | `df -h`, `free` | [todo] |
+| Backplate UART device | which `/dev/ttyO*` Nest's app holds open | `/dev/ttyO2` (see device-inventory.md) |
+| UART baud/framing | `stty -F /dev/ttyOx -a` while app runs | 115200, raw |
+| Ring encoder input | `/proc/bus/input/devices`, then `hexdump /dev/input/eventN` while turning | `event1` avago-adbs-a330, EV_REL (hexdump still todo) |
+| Click input | same as above, while pressing | `event2` twl4030_pwrbutton, KEY_POWER (hexdump still todo) |
+| Proximity / PIR | input device or sysfs/i2c | not exposed to Linux; likely via backplate UART |
+| Ambient light | sysfs/i2c | not exposed to Linux; likely via backplate UART |
+| Framebuffer | size, bpp, rotation | 320x320, 32 bpp, virtual 320x640, rotate 0 |
+| Nest app startup | init script / inittab entry to disable | `/etc/init.d/nestlabs`, supervised by monit (`/etc/monit.d/nlclient.monitrc`) |
+| Free flash / RAM | `df -h`, `free` | / 19 MB free, /media/scratch 88 MB free; 58 MB RAM |
 | Battery / charger state | sysfs power_supply | [todo] |
