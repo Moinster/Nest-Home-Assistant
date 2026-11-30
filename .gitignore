@@ -2,3 +2,6 @@ app/build/
 app/build-arm/
 *.o
 .env
+
+# Real device identifiers (serial, MACs, LAN IPs) stay local
+docs/*.local.md

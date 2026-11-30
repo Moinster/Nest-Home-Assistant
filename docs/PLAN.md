@@ -4,8 +4,11 @@ Started 2026-11-27. Target: "full" build (option 2 below).
 
 ## Goal
 
-Nest Learning Thermostat Gen 2 (02A), powered from its rear USB port, no HVAC wiring,
-acting as a Home Assistant device:
+Nest Learning Thermostat Gen 2 (02A) on its stock backplate, powered by a 24 V AC
+transformer on Rh/Rc + C (see the 2026-11-28 decision below), acting as a Home Assistant
+device. The powered backplate keeps the Nest running full time to control things around the
+house through HA, and keeps its sensors (SHT20 temperature/humidity; proximity and light
+apparently too) available so the Nest also serves as an HA temperature/humidity sensor:
 
 - Sensors to HA: temperature, humidity, motion/occupancy, ambient light.
 - Controls from HA's point of view: ring rotation, click, long-press as events; the
@@ -23,7 +26,10 @@ acting as a Home Assistant device:
    - publishes to HA over MQTT with auto-discovery
    - uses ring/click to control HA entities
 
-**Hardware (decided 2026-11-27): ESP32 "smart base" replaces the Nest backplate.**
+**Hardware: stock backplate on 24 V AC (decided 2026-11-28).** The ESP32 base described
+next was the 2026-11-27 plan and is now parked as a later option.
+
+*Parked:* ESP32 "smart base" replaces the Nest backplate.
 See [04-smart-base.md](04-smart-base.md). The display unit keeps our Linux app for UI +
 ring/click + its own sensors; the ESP32 base supplies power, extra sensors (SHT4x,
 LD2410 mmWave, lux) via ESPHome, and a serial link to the display using our own protocol.
