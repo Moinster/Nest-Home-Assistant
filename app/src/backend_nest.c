@@ -73,7 +73,7 @@ static int g_ring_counts = 8;
 void backend_nest_ring_counts(int counts) { if (counts > 0) g_ring_counts = counts; }
 
 /* Short tick from the beeper on every ring step, like the Nest's own UI. */
-static int g_click = 1;          /* 0 off, 1 soft, 2 sharp, 3 beep */
+static int g_click = 1;          /* 0 off, 1 classic, 2 soft, 3 sharp */
 /* The ring sensor counts the opposite way to what users expect: clockwise must move
  * forward (2026-12-01 test), so its counts are negated unless --ring-reverse is given. */
 static int g_ring_sign = -1;
@@ -279,8 +279,11 @@ static void tick(nest_priv *p)
 {
     /* A click is a very short pulse; the tone is stopped after a precise sleep rather
      * than on the next loop pass (which made the first version a ~10 ms beep). */
+    /* "Classic" copies the stock Nest click, measured on the device by tracing nlclient:
+     * KIOCSOUND on /dev/tty0 with 1193180/596 = 2000 Hz for ~5-6 ms (its config:
+     * clickfrequency=2000, clickduration=3), on this same pwm-beeper. */
     static const struct { int hz, us; } styles[4] = {
-        { 0, 0 }, { 1200, 1500 }, { 3500, 700 }, { 2500, 8000 }
+        { 0, 0 }, { 2000, 5500 }, { 1200, 1500 }, { 3500, 700 }
     };
     if (!g_click || p->beep_fd < 0) return;
     tone(p, styles[g_click].hz);

@@ -65,7 +65,7 @@ container's UTC time.)
   click to open the list, turn to pick a row, click to change, hold to go back.
   - **Wi-Fi:** shows the network, signal and IP, plus a QR code for the setup page and a
     4-digit PIN (see below).
-  - **Brightness** (turn to set, 10-100 %), **Ring click** off/soft/sharp/beep,
+  - **Brightness** (turn to set, 10-100 %), **Ring click** off/classic/soft/sharp (classic = the stock Nest click: 2 kHz for ~5.5 ms on the pwm-beeper, measured by tracing the Nest's app),
     **Units** °F/°C, **Clock** 12 h (5:38 PM) / 24 h, **Ring speed** fast/normal/slow
     (8/14/20 sensor counts per step), **Screen off** after 1/2/5/10 min or never.
   - **About:** app version, IP, Wi-Fi network, uptime.

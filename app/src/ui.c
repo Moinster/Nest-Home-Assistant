@@ -471,7 +471,7 @@ static void row_value(int r, char *buf, size_t cap)
     }
     case R_BRIGHT: snprintf(buf, cap, "%d%%", s->brightness); break;
     case R_CLICK: {
-        static const char *const st[4] = { "Off", "Soft", "Sharp", "Beep" };
+        static const char *const st[4] = { "Off", "Classic", "Soft", "Sharp" };
         snprintf(buf, cap, "%s", st[s->click & 3]);
         break;
     }
