@@ -1,9 +1,13 @@
 # Backplate ↔ display serial protocol (Nest Gen 2)
 
-Status 2026-11-29: **framing and message IDs are known** from published research and
-confirmed against what our device's `nlclient` logs. Raw-byte capture is still to do
-(see "Next steps"). Device: display on Backplate-2.7, backplate firmware "TFE (BP_D2)"
-4.2.8, bootloader (BSL) 3.1. Serial numbers are redacted.
+Status 2026-12-01: **confirmed byte by byte.** We took a 4-minute raw capture on 24 V AC
+power (see "Capture 2026-12-01" below): 584 frames, **all CRCs valid**, and every sensor
+field matches the value `nlclient` logged for the same frame. Device: display on
+Backplate-2.7, backplate firmware "TFE (BP_D2)" 4.2.8, bootloader (BSL) 3.1. Serial numbers
+are redacted. The startup/identify exchange (00ff, 008f, 009x) wasn't in this capture;
+its IDs come from the 2026-11-29 log and published research.
+
+Decoder: [`scripts/decode-bp-trace.py`](../scripts/decode-bp-trace.py).
 
 ## Link
 
@@ -50,7 +54,7 @@ come from the published research (see Sources), and **✔** marks what our devic
 | 0007 | MSG_NEAR_PIR | u16 | ~1/s ✔ `publishing near pir msg 36, threshold 15` |
 | 0008 | MSG_PROX | — | proximity |
 | 000a | MSG_ALS | 2 × u16 | ambient light (visible, IR) |
-| 000b | MSG_BP_STATUS | u8 state, u8 flags, u8 px0, u16 sw, u8 p2, u16 voc, u16 vi (cV), u16 vo (mV), u16 vb (mV), u8 pins, u8 wires | ✔ log `state 0, flags 06, vi 0V, vo 0.038V; px0 03, vb 3.756V; sw 00/00, p2 00; voc 0V; pins 00, wires 00` |
+| 000b | MSG_BP_STATUS | 16 B; exact field order in "Confirmed payload layouts" | ✔ log `state 0, flags 06, vi 0V, vo 0.038V; px0 03, vb 3.756V; sw 00/00, p2 00; voc 0V; pins 00, wires 00` |
 | 000c | MSG_SENSOR | pir, px1, px1 div, px2, px2 div, alir, alv | ✔ log `pir 8453; px1 7935/138, px2 0/0; alv 68, alir 1337` |
 | 0010 / 0018 / 0019 | MSG_FW_ID … | id / version / build ASCII | ✔ `Mono version 4.2.8`, TFE (BP_D2) build info |
 | 001b / 001c / 001d | MSG_BSL_ID … | BSL version / info / id | ✔ `BSL version 3.1` |
@@ -82,6 +86,52 @@ come from the published research (see Sources), and **✔** marks what our devic
 ⚠ **0082 switches real HVAC terminals.** Our app must never send it unless we deliberately
 add HVAC control. It must never send 0091–0093 (backplate reflash) either.
 
+## Confirmed payload layouts (capture 2026-12-01)
+
+All values are little-endian. "✔ log" means the same numbers appear in nlclient's decoded log line.
+
+| ID | Payload | Example frame (after `d5 [d5] aa 96`) | Decoded |
+|---|---|---|---|
+| 0002 TEMP | `i16 temp_c×100, u16 rh×10` | `02 00 04 00 e4 08 b2 01 f3 06` | 22.76 °C, 43.4 % ✔ log `temp message 2276 434` |
+| 000a ALS (1/s) | `u16 ir, u16 visible` | `0a 00 04 00 e7 00 24 00 38 88` | IR 231, visible 36 |
+| 0007 NEAR_PIR (1/s) | `u16` | `07 00 02 00 44 00 21 e4` | 68 (rises when a hand is near) |
+| 0005 PIR | `u16 a, u16 b` | `05 00 04 00 80 01 00 00 17 a4` | ✔ log `publishing pir msg true (0x0180 0x0000)` |
+| 000c SENSOR (30 s) | `u16 pir, u16 px1, u16 px1_div, u16 px2, u16 px2_div, u16 als_ir, u16 als_vis` | `76 1f 75 1e 1b 00 00 00 00 00 03 01 23 00` | ✔ log `pir 8054; px1 7797/27, px2 0/0; alv 35, alir 259` |
+| 000b BP_STATUS (30 s) | `u8 state, u8 flags, u8 px0, u8 sw_a, u8 sw_b, u8 p2, u16 voc, u16 vi (10 mV), u16 vo (mV), u16 vb (mV), u8 pins, u8 wires` (16 B) | `01 56 0f 00 00 00 00 00 15 0c 91 12 e0 0e 14 14` | ✔ log `state 1, flags 56, vi 30.93V, vo 4.753V; px0 0f, vb 3.808V; sw 00/00, p2 00; voc 0V; pins 14, wires 14` |
+| 0022 TEMP_BUF | same as 0002 | `e4 08 b2 01` | 22.76 °C / 43.4 % |
+| 0023 TEMP2_BUF | `3 × u16` (°C×100?) | `66 0a 9e 09 93 09` | 26.62 / 24.62 / 24.51: probably raw/source temperatures before compensation *(unconfirmed)* |
+| 002b PWR_BUF | `u16 vi (10 mV), u16 vb (mV), u16, u16` | `30 0c e4 0e 78 00 00 00` | 31.20 V, 3.812 V, 120, 0 |
+| 0027 PIR_BUF | 8 B | `5e 02 3c 00 c3 fd e1 03` | not decoded |
+| 0038 (new, not in published notes) | 35 B, mostly zero | `01 00 00 00 00 02 00 …` | sent each buffer cycle; meaning unknown |
+| 002f END_BUF | `u16 count` | `02 00` | display answers 00a3 |
+
+Display → backplate, as seen in the capture:
+
+| ID | Payload | When |
+|---|---|---|
+| 0083 | — (`d5 aa 96 83 00 00 00 e4 46`) | every 30 s |
+| 00a2 | — (`d5 aa 96 a2 00 00 00 1e 07`) | every 30 s, right after a 0002 |
+| 00a3 | — | after each 002f |
+| 00b1 | — | 35×, in bursts between 13:59:44 and 14:01:16 while Brian was handling the Nest. Probably UI/interaction related (published notes: "temperature lock", on button press); *unconfirmed* |
+| 00c2, 00b5, 00b3, 00b9, 00ba, 00a4, 00a1 | `00 00 00 80 00 80`, `0f 00`, `ff ff ff ff`, `00 00 ff ff`, 6×00, mask `0x07e7`, `700 s` | one burst at 14:03:19, when nlclient went to sleep: wake temps, near-PIR threshold 15, humidity/ALS thresholds, vergence, wake mask, quiet 700 s |
+
+Wiring as seen at 24 V: `pins 14, wires 14` = bits 2 and 4 set (the two connected terminals,
+Rh/Rc and C, **bit-to-terminal mapping unconfirmed**). `*sense` channels 8–10 read ~0x0680–0x069a.
+
+### Capture 2026-12-01 (summary)
+
+- `strace -f -p <nlclient> -e trace=read,write -e read=59 -e write=59 -x -s 2048 -tt`,
+  13:59:20–14:03:20 EST, static strace 4.10 (andrew-d/static-binaries, sha256
+  `4bada11d…1cf0`) in `/media/scratch/tools/`. nlclient kept running (same PID), with no
+  watchdog or monit action.
+- nlclient reads the port in pieces: `d5`, `d5`, `aa`, `96` one byte at a time, then the
+  4-byte type/len, then payload+CRC in one read. It writes each frame with a single `write()`.
+- Counts BP→D: ALS 239, NEAR_PIR 239, PIR 30, TEMP 8, BP_STATUS 8, SENSOR 8, TEMP_BUF 8,
+  TEMP2_BUF 8, 0038 8, END_BUF 8, PWR_BUF 2, PIR_BUF 1. D→BP: 00b1 35, 0083 8, 00a2 8,
+  00a3 8, and one each of 00a1/00a4/00b3/00b5/00b9/00ba/00c2. **0 CRC errors.**
+- **No 0082 (relay) frames.** Switch state stayed `00/00`.
+- The raw trace isn't committed: it also contains nlclient's log text with device identifiers.
+
 ## Startup sequence (what nlclient does, and what our app must reproduce)
 
 1. Open ttyO2 115200 8N1 raw, flush, send BREAK, send **00ff** reset.
@@ -98,23 +148,27 @@ first temp/sensor/end-of-buffers.
 
 ## Power observations (2026-11-29, backplate attached, no 24 V yet)
 
+*(superseded by the 24 V section below)*
+
 - `vi 0V`, `wires 00`, all `*sense` channels `0000`: **the backplate sees no 24 V AC
   and no wires.** The Nest runs on its battery: `vb` 3.756 → 3.716 V over 30 s at
   01:18 UTC, and USB VBUS is off.
 - Published notes say Wi-Fi drops below ~3.7 V. That fits the Nest going offline earlier
   this evening while on backplate + battery.
 
+## Power on 24 V AC (2026-12-01)
+
+`state 1, flags 56, vi ≈ 30–32 V, vo 4.75 V, pins/wires 0x14`. The backplate powers the
+display (USB VBUS off), and the battery charges slowly (3.806 → 3.813 V in 2.5 min).
+
 ## Next steps
 
-1. **Power:** connect the 24 V AC transformer (Rh/Rc + C), then expect `vi` > 0 and wire bits for Rh/C.
-2. **Raw capture (read-only):** `strace -p <nlclient> -e trace=read,write -x -s 512` on
-   the ttyO2 fd, using a static ARM strace copied to `/media/scratch`. The device has no
-   strace. Capture ~5 min while turning the ring and waving a hand, then confirm the
-   payload layouts above byte by byte (especially 000b and 000c field order and the
-   0002 RH units).
-3. Implement `backend_nest.c`: frame parser + CRC-XMODEM, the startup sequence above,
-   and read-only sensor messages (no 0082).
-4. Taking over ttyO2 needs nlclient stopped/unmonitored. That's a separate decision
+1. Implement `backend_nest.c`: frame parser + CRC-XMODEM, the startup sequence above,
+   the 30 s 0083/00a2/00a3 cycle, and decoding of 0002/000a/0007/0005/000b/000c.
+   Never send 0082 or 0091–0093.
+2. Optional second capture across a backplate reset (re-seat the display) to record the
+   identify exchange and the 0004/0009 wire tables byte by byte.
+3. Taking over ttyO2 needs nlclient stopped/unmonitored. That's a separate decision
    (monit, heartbeat and the watchdog all watch nlclient; see device-inventory.md).
 
 ## Sources
