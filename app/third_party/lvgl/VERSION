@@ -1,0 +1,3 @@
+LVGL v8.3.11 (https://github.com/lvgl/lvgl, tag v8.3.11, commit 74d0a816a440eea53e030c4f1af842a94f7ce3d3), MIT licence (LICENCE.txt).
+Vendored: src/, lvgl.h, LICENCE.txt. Unused built-in fonts removed (kept Montserrat 14/20/28/48).
+Configuration: app/src/lv_conf.h.
