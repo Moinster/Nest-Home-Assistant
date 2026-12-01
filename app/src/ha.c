@@ -3,6 +3,7 @@
 #include "version.h"
 
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -74,9 +75,18 @@ int ha_publish_discovery(mqtt_client *c, ha_ctx *h)
     return rc ? -1 : 0;
 }
 
+/* NaN/Inf test on the bit pattern: the Nest's 2008 ARM toolchain's isnan() let a NaN
+ * through, which printed "nan" and made HA drop the whole (now invalid) JSON. */
+static int not_finite(double v)
+{
+    uint64_t b;
+    memcpy(&b, &v, sizeof b);
+    return ((b >> 52) & 0x7ff) == 0x7ff;
+}
+
 static void fmt_num(char *out, size_t cap, double v, int decimals)
 {
-    if (isnan(v)) snprintf(out, cap, "null");
+    if (not_finite(v)) snprintf(out, cap, "null");
     else snprintf(out, cap, "%.*f", decimals, v);
 }
 
