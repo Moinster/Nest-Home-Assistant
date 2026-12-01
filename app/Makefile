@@ -24,7 +24,20 @@ $(BIN): $(OBJS)
 $(BUILD):
 	mkdir -p $@
 
+# Protocol unit tests (host only): make test
+TEST := $(BUILD)/test_bp_proto
+$(TEST): tests/test_bp_proto.c src/bp_proto.c src/bp_proto.h | $(BUILD)
+	$(CC) $(CFLAGS) tests/test_bp_proto.c src/bp_proto.c -o $@ -lm
+
+TEST_LINK := $(BUILD)/test_backend_link
+$(TEST_LINK): tests/test_backend_link.c src/backend_nest.c src/bp_proto.c src/*.h | $(BUILD)
+	$(CC) $(CFLAGS) tests/test_backend_link.c src/backend_nest.c src/bp_proto.c -o $@ -lm -lutil
+
+test: $(TEST) $(TEST_LINK)
+	./$(TEST) tests/fixtures
+	./$(TEST_LINK) tests/fixtures
+
 clean:
 	rm -rf build build-arm
 
-.PHONY: all clean
+.PHONY: all clean test

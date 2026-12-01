@@ -1,6 +1,6 @@
 /* nest-ha: Nest Gen 2 -> Home Assistant over MQTT.
  *
- * Usage: nest-ha [--backend sim|nest] [--input /dev/input/eventN]
+ * Usage: nest-ha [--backend sim|nest] [--input DEV[,DEV]] [--backplate /dev/ttyO2]
  *                [--host H] [--port P] [--user U] [--pass P]
  *                [--node-id ID] [--name NAME] [--interval SECONDS] [-v]
  * Environment variables NEST_HA_HOST / _PORT / _USER / _PASS are used as defaults.
@@ -23,6 +23,7 @@ static volatile sig_atomic_t g_stop = 0;
 
 extern backend backend_sim;
 extern backend backend_nest;
+void backend_nest_config(const char *backplate_dev, int force);
 
 backend *backend_get(const char *name)
 {
@@ -54,7 +55,10 @@ static void usage(void)
     fprintf(stderr,
             "nest-ha %s\n"
             "  --backend sim|nest   sensor backend (default nest)\n"
-            "  --input DEV          input device for ring/click (nest backend)\n"
+            "  --input DEV[,DEV]    ring/click input devices (nest; default event1,event2)\n"
+            "  --backplate DEV      talk to the backplate on DEV, e.g. /dev/ttyO2 (nest;\n"
+            "                       refused while Nest's nlclient is running)\n"
+            "  --backplate-force    open the backplate even if nlclient is running\n"
             "  --host H --port P    MQTT broker (env NEST_HA_HOST/PORT)\n"
             "  --user U --pass P    MQTT credentials (env NEST_HA_USER/PASS)\n"
             "  --node-id ID         HA node id (default nest_ha)\n"
@@ -65,7 +69,8 @@ static void usage(void)
 
 int main(int argc, char **argv)
 {
-    const char *backend_name = "nest", *input = NULL;
+    const char *backend_name = "nest", *input = NULL, *backplate = NULL;
+    int bp_force = 0;
     const char *host = env_or("NEST_HA_HOST", "homeassistant.local");
     int port = atoi(env_or("NEST_HA_PORT", "1883"));
     const char *user = env_or("NEST_HA_USER", NULL);
@@ -83,9 +88,11 @@ int main(int argc, char **argv)
         const char *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(a, "-v")) { g_verbose = 1; continue; }
         if (!strcmp(a, "-h") || !strcmp(a, "--help")) { usage(); return 0; }
+        if (!strcmp(a, "--backplate-force")) { bp_force = 1; continue; }
         if (!v) { usage(); return 2; }
         if (!strcmp(a, "--backend")) backend_name = v;
         else if (!strcmp(a, "--input")) input = v;
+        else if (!strcmp(a, "--backplate")) backplate = v;
         else if (!strcmp(a, "--host")) host = v;
         else if (!strcmp(a, "--port")) port = atoi(v);
         else if (!strcmp(a, "--user")) user = v;
@@ -100,6 +107,7 @@ int main(int argc, char **argv)
 
     be = backend_get(backend_name);
     if (!be) { LOGE("unknown backend %s", backend_name); return 2; }
+    if (be == &backend_nest) backend_nest_config(backplate, bp_force);
     if (be->open(be, input) != 0) return 1;
 
     memset(&sa, 0, sizeof sa);
