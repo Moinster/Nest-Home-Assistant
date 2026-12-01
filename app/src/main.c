@@ -13,6 +13,9 @@
 #include "sensors.h"
 #include "ui.h"
 #include "ui_model.h"
+#include "settings.h"
+#include "net.h"
+#include "websetup.h"
 #include "version.h"
 
 #include <math.h>
@@ -89,6 +92,9 @@ static void usage(void)
             "  --units F|C          temperature units on screen (default F)\n"
             "  --ring-step N        raw ring counts per step (nest; default 8, higher = slower)\n"
             "  --click on|off       tick from the beeper on each ring step (nest; default on)\n"
+            "  --config PATH        settings file (default /media/data/nest-ha.conf on the Nest,\n"
+            "                       ./nest-ha.conf otherwise); --units/--ring-step/--click override it\n"
+            "  --setup-port N       Wi-Fi setup page port (default 8081, 0 = off)\n"
             "  --screenshots DIR    render each screen with sample data to DIR/*.png and exit\n"
             "  --host H --port P    MQTT broker (env NEST_HA_HOST/PORT)\n"
             "  --user U --pass P    MQTT credentials (env NEST_HA_USER/PASS)\n"
@@ -101,6 +107,19 @@ static void usage(void)
 /* ---- UI glue ---- */
 
 static int g_ui;                 /* screen enabled */
+static settings g_set;
+static const char *g_set_path;
+static int g_is_nest;
+
+/* Settings changed on screen: apply to the backend and save. */
+static void on_settings_changed(const settings *s)
+{
+    if (g_is_nest) {
+        backend_nest_click(s->click);
+        backend_nest_ring_counts(s->ring_step);
+    }
+    if (g_set_path && settings_save(s, g_set_path) != 0) LOGE("settings: cannot save %s", g_set_path);
+}
 static ui_model g_model;
 static long g_last_ui_sensors;
 
@@ -119,6 +138,11 @@ static void local_tick(backend *be, input_event *ev)
         g_last_ui_sensors = now;
     }
     ui_service();
+    websetup_service();
+    if (ui_take_action() == UI_ACT_REBOOT) {
+        LOGI("ui: restart requested from Settings");
+        if (g_is_nest) { sync(); if (system("/sbin/reboot") != 0) LOGE("reboot failed"); }
+    }
 }
 
 /* Wait ms milliseconds while keeping the device responsive (used while offline). */
@@ -245,6 +269,22 @@ static int screenshots(const char *dir)
         ui_service();
         ui_force(UI_BROWSE, 0); rc |= shot(dir, "24-forecast-days-only");
     }
+    {
+        static settings demo_set;
+        int last;
+        settings_defaults(&demo_set);
+        net_init("sim");
+        websetup_open(18081);
+        ui_set_settings(&demo_set, NULL);
+        last = 3 + g_model.n;                     /* forecast, calendar, glance, devices, settings */
+        ui_force(UI_BROWSE, last); rc |= shot(dir, "25-settings-cover");
+        ui_force(UI_SETTINGS, last); ui_force_setting_row(0); rc |= shot(dir, "26-settings-list");
+        ui_force_setting_row(3); rc |= shot(dir, "27-settings-list-units");
+        ui_force(UI_SET_EDIT, last); ui_force_setting_row(1); rc |= shot(dir, "28-settings-brightness");
+        ui_force(UI_WIFI, last); rc |= shot(dir, "29-settings-wifi");
+        ui_force(UI_ABOUT, last); rc |= shot(dir, "30-settings-about");
+        websetup_close();
+    }
     LOGI("screenshots written to %s (%s)", dir, rc ? "with errors" : "ok");
     return rc;
 }
@@ -253,7 +293,8 @@ int main(int argc, char **argv)
 {
     const char *backend_name = "nest", *input = NULL, *backplate = NULL;
     const char *display = "none", *shots = NULL;
-    int bp_force = 0, fahrenheit = 1;
+    int bp_force = 0, fahrenheit = 1, setup_port = 8081;
+    int opt_units = -1, opt_ring = -1, opt_click = -1;
     const char *host = env_or("NEST_HA_HOST", "homeassistant.local");
     int port = atoi(env_or("NEST_HA_PORT", "1883"));
     const char *user = env_or("NEST_HA_USER", NULL);
@@ -286,15 +327,31 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--name")) name = v;
         else if (!strcmp(a, "--interval")) interval = atoi(v);
         else if (!strcmp(a, "--display")) display = v;
-        else if (!strcmp(a, "--units")) fahrenheit = (v[0] == 'F' || v[0] == 'f');
-        else if (!strcmp(a, "--ring-step")) backend_nest_ring_counts(atoi(v));
-        else if (!strcmp(a, "--click")) backend_nest_click(strcmp(v, "off") != 0);
+        else if (!strcmp(a, "--units")) opt_units = (v[0] == 'F' || v[0] == 'f');
+        else if (!strcmp(a, "--ring-step")) opt_ring = atoi(v);
+        else if (!strcmp(a, "--click")) opt_click = strcmp(v, "off") != 0;
+        else if (!strcmp(a, "--config")) g_set_path = v;
+        else if (!strcmp(a, "--setup-port")) setup_port = atoi(v);
         else if (!strcmp(a, "--screenshots")) shots = v;
         else { usage(); return 2; }
         i++;
     }
     if (interval < 1) interval = 1;
     ui_model_init(&g_model);
+
+    /* Settings: defaults, then the file, then explicit command-line options. */
+    g_is_nest = !strcmp(backend_name, "nest");
+    if (!g_set_path) g_set_path = g_is_nest ? "/media/data/nest-ha.conf" : "nest-ha.conf";
+    settings_defaults(&g_set);
+    if (!shots && settings_load(&g_set, g_set_path) == 0) LOGI("settings: loaded %s", g_set_path);
+    if (opt_units >= 0) g_set.fahrenheit = opt_units;
+    if (opt_ring > 0) g_set.ring_step = opt_ring;
+    if (opt_click >= 0) g_set.click = opt_click;
+    settings_clamp(&g_set);
+    fahrenheit = g_set.fahrenheit;
+    backend_nest_click(g_set.click);
+    backend_nest_ring_counts(g_set.ring_step);
+    net_init(g_is_nest ? "nest" : "sim");
 
     if (shots) {
         if (ui_open(strcmp(display, "none") ? display : "sim", fahrenheit) != 0) return 1;
@@ -307,7 +364,12 @@ int main(int argc, char **argv)
     if (be->open(be, input) != 0) return 1;
     if (strcmp(display, "none")) {
         if (ui_open(display, fahrenheit) != 0) LOGE("display %s failed; continuing without it", display);
-        else { g_ui = 1; ui_set_model(&g_model); }
+        else {
+            g_ui = 1;
+            ui_set_model(&g_model);
+            ui_set_settings(&g_set, on_settings_changed);
+            if (setup_port > 0) websetup_open(setup_port);
+        }
     }
 
     memset(&sa, 0, sizeof sa);
@@ -384,6 +446,7 @@ int main(int argc, char **argv)
 
     mqtt_publish(&mc, ha.avail_topic, "offline", 1);
     mqtt_disconnect(&mc);
+    websetup_close();
     if (g_ui) ui_close();
     be->close(be);
     return 0;

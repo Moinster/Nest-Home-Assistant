@@ -52,19 +52,24 @@ $(TEST_UI): tests/test_ui_model.c src/json.c src/ui_model.c src/json.h src/ui_mo
 	$(CC) $(CFLAGS) tests/test_ui_model.c src/json.c src/ui_model.c -o $@
 
 TEST_FLOW := $(BUILD)/test_ui_flow
-$(TEST_FLOW): tests/test_ui_flow.c src/ui.c src/ui_weather.c src/disp.c src/ui_model.c src/json.c src/*.h $(LVGL_OBJS) | $(BUILD)
-	$(CC) $(CFLAGS) $(INC) tests/test_ui_flow.c src/ui.c src/ui_weather.c src/disp.c src/ui_model.c src/json.c $(LVGL_OBJS) -o $@ $(LDLIBS)
+$(TEST_FLOW): tests/test_ui_flow.c src/ui.c src/ui_weather.c src/disp.c src/ui_model.c src/json.c src/net.c src/websetup.c src/settings.c src/*.h $(LVGL_OBJS) | $(BUILD)
+	$(CC) $(CFLAGS) $(INC) tests/test_ui_flow.c src/ui.c src/ui_weather.c src/disp.c src/ui_model.c src/json.c src/net.c src/websetup.c src/settings.c $(LVGL_OBJS) -o $@ $(LDLIBS)
 
 TEST_RING := $(BUILD)/test_ring
 $(TEST_RING): tests/test_ring.c src/backend_nest.c src/bp_proto.c src/*.h | $(BUILD)
 	$(CC) $(CFLAGS) $(INC) tests/test_ring.c src/backend_nest.c src/bp_proto.c -o $@ -lm
 
-test: $(TEST) $(TEST_LINK) $(TEST_UI) $(TEST_FLOW) $(TEST_RING)
+TEST_SET := $(BUILD)/test_settings
+$(TEST_SET): tests/test_settings.c src/settings.c src/net.c src/websetup.c src/*.h | $(BUILD)
+	$(CC) $(CFLAGS) $(INC) tests/test_settings.c src/settings.c src/net.c src/websetup.c -o $@
+
+test: $(TEST) $(TEST_LINK) $(TEST_UI) $(TEST_FLOW) $(TEST_RING) $(TEST_SET)
 	./$(TEST) tests/fixtures
 	./$(TEST_LINK) tests/fixtures
 	./$(TEST_UI)
 	./$(TEST_FLOW)
 	./$(TEST_RING)
+	./$(TEST_SET)
 
 # Render every screen with sample data (headless) to $(SHOTS)/*.png
 SHOTS ?= $(BUILD)/screenshots
