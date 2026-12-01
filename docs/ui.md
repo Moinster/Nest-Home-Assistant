@@ -139,8 +139,9 @@ new one. So changing the Wi-Fi needs someone standing at the Nest.
    that network. If it's a different network, the Nest gets a new address there.
 
 The page scans with `iw` when it opens, which blocks the app for a couple of seconds.
-**Still to confirm on the device:** connman's provisioning folder (assumed
-`/var/lib/connman`), before this is used for real.
+On the Nest, `/var/lib/connman` links to `/media/user-config/connman` (persistent), and
+its connman (Nest build) loads `*.config` provisioning files from there via inotify
+(checked read-only on 2026-12-01).
 
 ## Running it
 

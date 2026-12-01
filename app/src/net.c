@@ -19,9 +19,10 @@
 #include <unistd.h>
 
 #ifndef NET_CONNMAN_DIR
-#define NET_CONNMAN_DIR "/var/lib/connman"   /* confirmed on the device before use */
+#define NET_CONNMAN_DIR "/var/lib/connman"   /* -> /media/user-config/connman on the Nest (checked 2026-12-01) */
 #endif
 #define NET_IFACE "wlan0"
+#define NET_IW    "/usr/sbin/iw"   /* full path: /usr/sbin is not on the PATH over ssh/init */
 
 static int g_sim = 1;
 static char g_sim_ssid[33] = "HomeNet";
@@ -80,7 +81,7 @@ int net_get_status(net_status *st)
         return 0;
     }
     get_ip(st->ip, sizeof st->ip);
-    if (!(f = popen("iw dev " NET_IFACE " link 2>/dev/null", "r"))) return -1;
+    if (!(f = popen(NET_IW " dev " NET_IFACE " link 2>/dev/null", "r"))) return -1;
     while (fgets(line, sizeof line, f)) {
         int dbm;
         char *p = strstr(line, "SSID: ");
@@ -114,7 +115,7 @@ int net_scan(net_ap *aps, int max)
         for (i = 0; i < (int)(sizeof fake / sizeof fake[0]) && n < max; i++) aps[n++] = fake[i];
         return n;
     }
-    if (!(f = popen("iw dev " NET_IFACE " scan 2>/dev/null", "r"))) return 0;
+    if (!(f = popen(NET_IW " dev " NET_IFACE " scan 2>/dev/null", "r"))) return 0;
     while (fgets(line, sizeof line, f)) {
         int dbm;
         char *p;
