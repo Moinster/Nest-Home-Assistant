@@ -2,10 +2,36 @@
 #include "ui_model.h"
 #include "json.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
-void ui_model_init(ui_model *m) { memset(m, 0, sizeof *m); }
+void ui_model_init(ui_model *m)
+{
+    memset(m, 0, sizeof *m);
+    m->wx.temp = m->wx.high = m->wx.low = NAN;
+}
+
+int ui_model_set_weather(ui_model *m, const char *json, size_t len)
+{
+    ui_weather w;
+    char unit[8];
+    const char *v;
+    size_t vl;
+    memset(&w, 0, sizeof w);
+    if (json_get_str(json, len, "condition", w.condition, sizeof w.condition) != 0 || !w.condition[0])
+        return -1;
+    if (json_get_num(json, len, "temperature", &w.temp) != 0) w.temp = NAN;
+    if (json_get_num(json, len, "high", &w.high) != 0) w.high = NAN;
+    if (json_get_num(json, len, "low", &w.low) != 0) w.low = NAN;
+    w.fahrenheit = json_get_str(json, len, "unit", unit, sizeof unit) == 0 && strchr(unit, 'F') != NULL;
+    w.night = !strcmp(w.condition, "clear-night") ||
+              (json_find(json, len, "night", &v, &vl) == 'b' && vl == 4 && !memcmp(v, "true", 4));
+    w.known = 1;
+    m->wx = w;
+    m->version++;
+    return 0;
+}
 
 static ent_type type_from_str(const char *t)
 {

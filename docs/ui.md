@@ -5,7 +5,7 @@ The nest-ha app draws its own UI on the Nest's round 320×320 screen with
 click drive it, and it shows and controls Home Assistant entities over MQTT.
 
 Status 2026-12-01: built and tested **on the PC only** (headless simulator, screenshots
-below, 141 automated checks). Not run on the Nest yet.
+below, 148 automated checks). Not run on the Nest yet.
 
 ## Screens
 
@@ -17,11 +17,28 @@ below, 141 automated checks). Not run on the Nest yet.
 |---|---|---|---|
 | ![](screenshots/ui/04-light-off.png) | ![](screenshots/ui/08-switch.png) | ![](screenshots/ui/09-scene.png) | ![](screenshots/ui/01-home-no-entities.png) |
 
+### Weather backdrop (home screen)
+
+| Sunny | Partly cloudy | Cloudy | Rain | Snow |
+|---|---|---|---|---|
+| ![](screenshots/ui/10-weather-sunny.png) | ![](screenshots/ui/11-weather-partly.png) | ![](screenshots/ui/12-weather-cloudy.png) | ![](screenshots/ui/13-weather-rain.png) | ![](screenshots/ui/14-weather-snow.png) |
+
+| Thunderstorm | Fog | Clear night | Partly cloudy, night |
+|---|---|---|---|
+| ![](screenshots/ui/15-weather-storm.png) | ![](screenshots/ui/16-weather-fog.png) | ![](screenshots/ui/17-weather-clear-night.png) | ![](screenshots/ui/18-weather-cloudy-night.png) |
+
 (Grey corners = outside the round panel. Screenshots use sample data; the clock shows the
 container's UTC time.)
 
 - **Home:** clock, room temperature (°F by default, `--units C`), and humidity from the
   backplate. The orange ring shows the temperature on a 50–90 °F scale.
+- **Weather:** once HA sends the weather, the home screen gets a dark sky gradient
+  (blue by day, navy at night) with a faded picture at the top: sun, moon and stars,
+  clouds, rain, snow, fog, wind lines or a lightning bolt. Below the room temperature it
+  shows the condition and outdoor temperature, and today's high/low. The clock moves to
+  the bottom. Everything is static (no animation) and only redrawn when the sky changes.
+  With no weather received, the home screen stays plain black. Outdoor temperatures are
+  converted to the screen's unit if HA uses the other one.
 - **Browse:** one entity per screen. **Turn** the ring to step through the entities
   (wraps around). **Click** toggles a light/switch/fan, plays or pauses a media player,
   or runs a scene/script. **Long-press** goes back home.
@@ -43,6 +60,7 @@ container's UTC time.)
 |---|---|---|
 | `<base>/ui/entities` | HA → Nest, retained | `[{"id":"light.kitchen","name":"Kitchen"}, ...]` in display order. Optional `"type"`; otherwise taken from the domain. Max 16 entities. |
 | `<base>/ui/state/<entity_id>` | HA → Nest, retained | `{"state":"on","level":60}`. `level` is 0–100 (brightness % / volume %) or null. A bare `on`/`off` also works. |
+| `<base>/ui/weather` | HA → Nest, retained | `{"condition":"cloudy","temperature":43,"unit":"F","high":47,"low":36,"night":false}`. HA condition names; high/low may be null. |
 | `<base>/ui/cmd` | Nest → HA | `{"entity_id":"light.kitchen","action":"toggle"}`, `{"entity_id":"light.kitchen","action":"set_level","level":60}`, `{"entity_id":"scene.movie","action":"activate"}` |
 
 Supported domains: `light` (toggle, brightness), `switch`/`fan`/`input_boolean` (toggle),
@@ -56,7 +74,10 @@ automation blueprint that does all three jobs:
 1. On HA start, and whenever the Nest connects (its retained `status` = `online`),
    publish the entity list and every state.
 2. On any state or attribute change of those entities, publish that entity's state.
-3. Carry out commands from `<base>/ui/cmd`. **Only entities picked in the blueprint are
+3. Publish the weather entity's condition and temperature, plus today's high/low from
+   `weather.get_forecasts`: on change, at sunrise/sunset (day/night backdrop), and every
+   30 min.
+4. Carry out commands from `<base>/ui/cmd`. **Only entities picked in the blueprint are
    accepted**, so anything else that can publish to the broker can't reach other devices.
 
 To use it (not done yet, nothing has been created in HA):
@@ -64,7 +85,8 @@ To use it (not done yet, nothing has been created in HA):
 1. **Settings → Automations & scenes → Blueprints → Import blueprint**, and paste the
    GitHub URL of the file (it has `source_url`, so it can be re-imported after updates).
 2. **Create automation** from it, then pick the entities in the order you want them on the
-   ring, and keep node id `nest_ha` unless the app runs with another `--node-id`.
+   ring and the weather entity (yours is `weather.forecast_home`). Keep node id `nest_ha`
+   unless the app runs with another `--node-id`.
 
 ## Running it
 
@@ -84,6 +106,7 @@ nest-ha --backend nest --backplate /dev/ttyO2 --display fb --units F
 | File | What |
 |---|---|
 | `app/src/ui.c` | LVGL screens, state machine, idle/backlight, command queue |
+| `app/src/ui_weather.c` | Weather backdrop: sky gradient + shapes drawn with LVGL primitives |
 | `app/src/disp.c` | `/dev/fb0` driver, headless sim, backlight, PNG screenshots (no zlib) |
 | `app/src/ui_model.c` | Entity list/state from MQTT, command JSON (no LVGL; unit-tested) |
 | `app/src/json.c` | Tiny JSON reader for those messages |

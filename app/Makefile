@@ -52,8 +52,8 @@ $(TEST_UI): tests/test_ui_model.c src/json.c src/ui_model.c src/json.h src/ui_mo
 	$(CC) $(CFLAGS) tests/test_ui_model.c src/json.c src/ui_model.c -o $@
 
 TEST_FLOW := $(BUILD)/test_ui_flow
-$(TEST_FLOW): tests/test_ui_flow.c src/ui.c src/disp.c src/ui_model.c src/json.c src/*.h $(LVGL_OBJS) | $(BUILD)
-	$(CC) $(CFLAGS) $(INC) tests/test_ui_flow.c src/ui.c src/disp.c src/ui_model.c src/json.c $(LVGL_OBJS) -o $@ $(LDLIBS)
+$(TEST_FLOW): tests/test_ui_flow.c src/ui.c src/ui_weather.c src/disp.c src/ui_model.c src/json.c src/*.h $(LVGL_OBJS) | $(BUILD)
+	$(CC) $(CFLAGS) $(INC) tests/test_ui_flow.c src/ui.c src/ui_weather.c src/disp.c src/ui_model.c src/json.c $(LVGL_OBJS) -o $@ $(LDLIBS)
 
 test: $(TEST) $(TEST_LINK) $(TEST_UI) $(TEST_FLOW)
 	./$(TEST) tests/fixtures

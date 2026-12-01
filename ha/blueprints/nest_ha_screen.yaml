@@ -4,7 +4,8 @@ blueprint:
     Shows the chosen entities on the Nest's screen (nest-ha app) and lets its ring control
     them. Publishes the entity list and states to MQTT for the Nest, and carries out the
     toggle / brightness / volume commands it sends back. Only entities picked here can be
-    controlled from the Nest. Topics are described in docs/ui.md.
+    controlled from the Nest. Also sends the outdoor weather (condition, temperature,
+    today's high/low) for the home screen's backdrop. Topics are described in docs/ui.md.
   domain: automation
   author: Nest-HA project
   source_url: https://github.com/Moinster/Nest-Home-Assistant/blob/main/ha/blueprints/nest_ha_screen.yaml
@@ -32,6 +33,13 @@ blueprint:
                 - media_player
                 - scene
                 - script
+    weather_entity:
+      name: Weather
+      description: Shown in the background of the Nest's home screen (e.g. weather.forecast_home).
+      selector:
+        entity:
+          filter:
+            - domain: weather
 
 # Commands must run in order (toggle, then brightness), and a burst of state changes
 # must all be published: queue them.
@@ -44,6 +52,7 @@ trigger_variables:
 
 variables:
   ents: !input entities
+  wx: !input weather_entity
   base: "nest_ha/{{ node_id }}/ui"
 
 triggers:
@@ -62,6 +71,17 @@ triggers:
   - trigger: mqtt
     topic: "nest_ha/{{ node_id }}/ui/cmd"
     id: cmd
+  # Weather: on change, at sunrise/sunset (day/night backdrop), and every 30 min for
+  # the forecast's high/low.
+  - trigger: state
+    entity_id: !input weather_entity
+    id: weather
+  - trigger: state
+    entity_id: sun.sun
+    id: weather
+  - trigger: time_pattern
+    minutes: "/30"
+    id: weather
 
 actions:
   - choose:
@@ -151,3 +171,32 @@ actions:
                     {% set lvl = none %}
                   {% endif %}
                   {{ {'state': states(e), 'level': lvl} | to_json }}
+
+  # Outdoor weather for the home screen (on announce and on weather triggers).
+  - if:
+      - condition: trigger
+        id:
+          - announce
+          - weather
+    then:
+      - action: weather.get_forecasts
+        target:
+          entity_id: "{{ wx }}"
+        data:
+          type: daily
+        response_variable: fc
+        continue_on_error: true
+      - action: mqtt.publish
+        data:
+          topic: "{{ base }}/weather"
+          retain: true
+          payload: >-
+            {% set days = fc[wx].forecast if fc is defined and wx in fc else [] %}
+            {% set today = days[0] if days | count > 0 else {} %}
+            {% set unit = state_attr(wx, 'temperature_unit') or '' %}
+            {{ {'condition': states(wx),
+                'temperature': state_attr(wx, 'temperature'),
+                'unit': 'F' if 'F' in unit else 'C',
+                'high': today.get('temperature'),
+                'low': today.get('templow'),
+                'night': is_state('sun.sun', 'below_horizon')} | to_json }}

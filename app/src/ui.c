@@ -4,6 +4,7 @@
 #include "disp.h"
 #include "log.h"
 #include "ui_tick.h"
+#include "ui_weather.h"
 #include "lvgl/lvgl.h"
 
 #include <math.h>
@@ -38,7 +39,8 @@ static struct {
     int cq_head, cq_n;
     char last_clock[8];
     /* widgets */
-    lv_obj_t *home, *clock, *temp, *temp_unit, *hum, *hint, *temp_arc;
+    lv_obj_t *home, *clock, *temp, *temp_unit, *hum, *hint, *temp_arc, *wx_layer, *outside, *hilo;
+    char wx_drawn[32];        /* condition + night the backdrop was drawn for */
     lv_obj_t *ent, *e_arc, *e_icon, *e_name, *e_state, *e_level, *e_pos, *e_hint;
 } U;
 
@@ -107,13 +109,22 @@ static void build(void)
 
     /* HOME */
     U.home = page();
+    U.wx_layer = lv_obj_create(U.home);           /* weather backdrop, behind everything */
+    lv_obj_remove_style_all(U.wx_layer);
+    lv_obj_set_size(U.wx_layer, DISP_W, DISP_H);
+    lv_obj_set_pos(U.wx_layer, 0, 0);
+    lv_obj_clear_flag(U.wx_layer, LV_OBJ_FLAG_SCROLLABLE);
     U.temp_arc = ring_arc(U.home, 296, 6);
     lv_obj_set_style_arc_color(U.temp_arc, C_TEMP, LV_PART_INDICATOR);
-    U.clock = label(U.home, &lv_font_montserrat_28, C_DIM, -88);
-    U.temp = label(U.home, &lv_font_montserrat_48, C_TEXT, -8);
-    U.temp_unit = label(U.home, &lv_font_montserrat_20, C_DIM, -22);
-    U.hum = label(U.home, &lv_font_montserrat_20, C_DIM, 44);
-    U.hint = label(U.home, &lv_font_montserrat_14, C_DIM, 96);
+    /* Positions are set in layout_home(): with weather the art takes the top and the
+     * clock moves to the bottom. */
+    U.clock = label(U.home, &lv_font_montserrat_28, C_DIM, 0);
+    U.temp = label(U.home, &lv_font_montserrat_48, C_TEXT, 0);
+    U.temp_unit = label(U.home, &lv_font_montserrat_20, C_DIM, 0);
+    U.hum = label(U.home, &lv_font_montserrat_20, C_DIM, 0);
+    U.outside = label(U.home, &lv_font_montserrat_20, C_DIM, 0);
+    U.hilo = label(U.home, &lv_font_montserrat_14, C_DIM, 0);
+    U.hint = label(U.home, &lv_font_montserrat_14, C_DIM, 0);
 
     /* ENTITY */
     U.ent = page();
@@ -136,6 +147,64 @@ static void fmt_temp(char *out, size_t cap, double c)
     snprintf(out, cap, "%d", (int)lrint(U.fahrenheit ? c * 9.0 / 5.0 + 32.0 : c));
 }
 
+/* Outdoor temperature in the display unit; w_f: the value is in °F. */
+static int out_deg(double v, int w_f)
+{
+    if (w_f && !U.fahrenheit) v = (v - 32.0) * 5.0 / 9.0;
+    if (!w_f && U.fahrenheit) v = v * 9.0 / 5.0 + 32.0;
+    return (int)lrint(v);
+}
+
+static void layout_home(int weather)
+{
+    if (weather) {
+        lv_obj_set_style_text_font(U.clock, &lv_font_montserrat_20, 0);
+        lv_obj_align(U.temp, LV_ALIGN_CENTER, 0, -6);
+        lv_obj_align(U.hum, LV_ALIGN_CENTER, 0, 40);
+        lv_obj_align(U.outside, LV_ALIGN_CENTER, 0, 66);
+        lv_obj_align(U.hilo, LV_ALIGN_CENTER, 0, 88);
+        lv_obj_align(U.clock, LV_ALIGN_CENTER, 0, 114);
+        lv_obj_add_flag(U.hint, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_set_style_text_font(U.clock, &lv_font_montserrat_28, 0);
+        lv_obj_align(U.clock, LV_ALIGN_CENTER, 0, -88);
+        lv_obj_align(U.temp, LV_ALIGN_CENTER, 0, -8);
+        lv_obj_align(U.hum, LV_ALIGN_CENTER, 0, 44);
+        lv_obj_align(U.hint, LV_ALIGN_CENTER, 0, 96);
+        lv_obj_clear_flag(U.hint, LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_obj_align_to(U.temp_unit, U.temp, LV_ALIGN_OUT_RIGHT_TOP, 4, 6);
+}
+
+static void draw_weather(void)
+{
+    const ui_weather *w = U.model ? &U.model->wx : NULL;
+    char key[32], buf[48];
+    if (!w || !w->known) {
+        if (U.wx_drawn[0]) { ui_weather_draw(U.wx_layer, NULL); U.wx_drawn[0] = 0; }
+        lv_label_set_text(U.outside, "");
+        lv_label_set_text(U.hilo, "");
+        layout_home(0);
+        return;
+    }
+    snprintf(key, sizeof key, "%s/%d", w->condition, w->night);
+    if (strcmp(key, U.wx_drawn)) {       /* only redraw the art when the sky changes */
+        ui_weather_draw(U.wx_layer, w);
+        snprintf(U.wx_drawn, sizeof U.wx_drawn, "%s", key);
+    }
+    if (w->temp == w->temp)
+        snprintf(buf, sizeof buf, "%s  %d°", ui_weather_name(w->condition), out_deg(w->temp, w->fahrenheit));
+    else
+        snprintf(buf, sizeof buf, "%s", ui_weather_name(w->condition));
+    lv_label_set_text(U.outside, buf);
+    if (w->high == w->high && w->low == w->low)
+        snprintf(buf, sizeof buf, "High %d°   Low %d°", out_deg(w->high, w->fahrenheit), out_deg(w->low, w->fahrenheit));
+    else
+        buf[0] = 0;
+    lv_label_set_text(U.hilo, buf);
+    layout_home(1);
+}
+
 static void draw_home(void)
 {
     char t[16], h[32];
@@ -155,6 +224,7 @@ static void draw_home(void)
         lv_arc_set_value(U.temp_arc, pct < 0 ? 0 : pct > 100 ? 100 : pct);
     }
     lv_label_set_text(U.hint, U.model && U.model->n ? "Turn to control" : "No entities from HA yet");
+    draw_weather();
     U.drawn_sensors_ver = U.sensors_ver;
 }
 

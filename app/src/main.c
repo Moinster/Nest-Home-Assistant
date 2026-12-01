@@ -65,6 +65,8 @@ static void on_msg(const char *topic, const char *payload, size_t len, void *ctx
         LOGI("ui: %d entities from HA", n);
     } else if (!strncmp(topic, "state/", 6)) {
         ui_model_set_state(mx->model, topic + 6, payload, len);
+    } else if (!strcmp(topic, "weather")) {
+        ui_model_set_weather(mx->model, payload, len);
     }
 }
 
@@ -168,6 +170,28 @@ static int screenshots(const char *dir)
     ui_force(UI_ADJUST, 2); rc |= shot(dir, "07-media-volume");
     ui_force(UI_BROWSE, 3); rc |= shot(dir, "08-switch");
     ui_force(UI_BROWSE, 4); rc |= shot(dir, "09-scene");
+
+    /* Weather backdrops on the home screen. */
+    {
+        static const struct { const char *name, *json; } wx[] = {
+            { "10-weather-sunny", "{\"condition\":\"sunny\",\"temperature\":58,\"unit\":\"F\",\"high\":63,\"low\":44,\"night\":false}" },
+            { "11-weather-partly", "{\"condition\":\"partlycloudy\",\"temperature\":51,\"unit\":\"F\",\"high\":55,\"low\":40,\"night\":false}" },
+            { "12-weather-cloudy", "{\"condition\":\"cloudy\",\"temperature\":43,\"unit\":\"F\",\"high\":47,\"low\":36,\"night\":false}" },
+            { "13-weather-rain", "{\"condition\":\"rainy\",\"temperature\":41,\"unit\":\"F\",\"high\":45,\"low\":38,\"night\":false}" },
+            { "14-weather-snow", "{\"condition\":\"snowy\",\"temperature\":28,\"unit\":\"F\",\"high\":31,\"low\":19,\"night\":false}" },
+            { "15-weather-storm", "{\"condition\":\"lightning-rainy\",\"temperature\":66,\"unit\":\"F\",\"high\":74,\"low\":60,\"night\":false}" },
+            { "16-weather-fog", "{\"condition\":\"fog\",\"temperature\":39,\"unit\":\"F\",\"night\":false}" },
+            { "17-weather-clear-night", "{\"condition\":\"clear-night\",\"temperature\":34,\"unit\":\"F\",\"high\":48,\"low\":30,\"night\":true}" },
+            { "18-weather-cloudy-night", "{\"condition\":\"partlycloudy\",\"temperature\":36,\"unit\":\"F\",\"high\":48,\"low\":30,\"night\":true}" },
+            { "19-weather-celsius", "{\"condition\":\"rainy\",\"temperature\":5,\"unit\":\"C\",\"high\":7,\"low\":3,\"night\":false}" },
+        };
+        for (i = 0; i < sizeof wx / sizeof wx[0]; i++) {
+            ui_model_set_weather(&g_model, wx[i].json, strlen(wx[i].json));
+            ui_force(UI_HOME, 0);
+            ui_service();
+            rc |= shot(dir, wx[i].name);
+        }
+    }
     LOGI("screenshots written to %s (%s)", dir, rc ? "with errors" : "ok");
     return rc;
 }

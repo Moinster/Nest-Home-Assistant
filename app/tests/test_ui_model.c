@@ -2,6 +2,7 @@
 #include "../src/json.h"
 #include "../src/ui_model.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -81,10 +82,35 @@ static void test_model(void)
     CHECK(ui_cmd_toggle(&m.e[0], out, sizeof out) > 0 && strstr(out, "\"activate\""), "scene activates");
 }
 
+
+static void test_weather(void)
+{
+    ui_model m;
+    const char *live = "{\"condition\":\"cloudy\",\"temperature\":43,\"unit\":\"F\",\"high\":47,\"low\":36,\"night\":false}";
+    unsigned v0;
+    ui_model_init(&m);
+    CHECK(!m.wx.known && isnan(m.wx.temp), "no weather initially");
+    v0 = m.version;
+    /* Exact payload HA's blueprint template rendered for weather.forecast_home. */
+    CHECK(ui_model_set_weather(&m, S(live)) == 0, "live payload");
+    CHECK(m.wx.known && !strcmp(m.wx.condition, "cloudy") && m.wx.temp == 43 && m.wx.high == 47 &&
+          m.wx.low == 36 && m.wx.fahrenheit && !m.wx.night && m.version != v0, "fields");
+    CHECK(ui_model_set_weather(&m, S("{\"condition\":\"rainy\",\"temperature\":5.5,\"unit\":\"C\",\"high\":null,\"low\":null,\"night\":true}")) == 0 &&
+          !m.wx.fahrenheit && m.wx.night && isnan(m.wx.high) && isnan(m.wx.low), "celsius, night, no forecast");
+    CHECK(ui_model_set_weather(&m, S("{\"condition\":\"clear-night\"}")) == 0 && m.wx.night && isnan(m.wx.temp),
+          "clear-night implies night");
+    CHECK(ui_model_set_weather(&m, S("{\"temperature\":40}")) == -1 && !strcmp(m.wx.condition, "clear-night"),
+          "no condition: ignored, last value kept");
+    /* Entity config changes don't touch the weather. */
+    ui_model_set_config(&m, S("[{\"id\":\"switch.fan\"}]"));
+    CHECK(m.wx.known && !strcmp(m.wx.condition, "clear-night"), "weather survives config");
+}
+
 int main(void)
 {
     test_json();
     test_model();
+    test_weather();
     printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }
