@@ -114,7 +114,7 @@ monit works cleanly.
 | 11 | user-config | 8 MB | `/media/user-config` (settings.config, connman, localtime) |
 | 12 | data | 20 MB | `/media/data` (schedule/learning *.recovery, json) |
 | 13 | log | 20 MB | `/media/log` = `/var/log` (`messages`, `nlclient`, `nlevent`) |
-| 14 | scratch | 92 MB | `/media/scratch`, **88 MB free**, best place for our binaries/logs |
+| 14 | scratch | 92 MB | `/media/scratch`, 88 MB free. **Wiped at every boot** (`cleanup_scratch` in `/etc/init.d/nestlabs` when nlclient starts), so use it only for temporary files. Keep our binary and config elsewhere (e.g. `/media/data`, 19 MB free) |
 
 `/dev/loop0` → `/media/dropbox` (vfat, USB mass-storage gadget backing). The kernel logs
 frequent `BCH decoding failed` (NAND ECC). It's common on these units but worth keeping an eye
