@@ -1,0 +1,105 @@
+/* HA entities shown on the Nest's screen, and the commands the ring sends back.
+ * No LVGL here, so it is unit-tested on the PC (tests/test_ui_model.c).
+ *
+ * MQTT topics (base = nest_ha/<node_id>), see docs/ui.md:
+ *   <base>/ui/entities          HA -> Nest, retained: [{"id":"light.kitchen","name":"Kitchen"}, ...]
+ *                               optional "type"; default from the id's domain
+ *   <base>/ui/state/<entity_id> HA -> Nest: {"state":"on","level":60}   level 0..100, optional
+ *   <base>/ui/weather           HA -> Nest, retained: {"condition":"rainy","temperature":43,
+ *                               "unit":"F","high":50,"low":38,"night":false}  (HA condition names)
+ *   <base>/ui/forecast          HA -> Nest, retained: {"unit":"F",
+ *                               "days":[{"day":"Tue","cond":"rainy","hi":47,"lo":36,"rain":60}, ...],
+ *                               "hours":[{"time":"4 PM","cond":"cloudy","temp":44}, ...]}
+ *   <base>/ui/pages             HA -> Nest, retained: [{"id":"calendar","title":"Calendar",
+ *                               "items":[{"label":"Dentist","value":"Today 3:00 PM"}, ...]}, ...]
+ *                               (calendar events, "glance" sensor values; shown in this order)
+ *   <base>/ui/cmd               Nest -> HA: {"entity_id":"light.kitchen","action":"toggle"}
+ *                                           {"entity_id":"light.kitchen","action":"set_level","level":60}
+ */
+#ifndef NEST_HA_UI_MODEL_H
+#define NEST_HA_UI_MODEL_H
+
+#include <stddef.h>
+
+#define UI_MAX_ENTITIES 16
+
+typedef enum {
+    ENT_LIGHT = 0,  /* toggle + brightness */
+    ENT_SWITCH,     /* toggle (switch, fan, input_boolean) */
+    ENT_MEDIA,      /* toggle (play/pause) + volume */
+    ENT_SCENE,      /* activate (scene, script) */
+    ENT_OTHER       /* display only */
+} ent_type;
+
+typedef struct {
+    char id[64];
+    char name[32];
+    ent_type type;
+    int known;      /* a state has been received */
+    int on;         /* 1 on/playing, 0 off */
+    int level;      /* 0..100, -1 if none */
+    char state[16]; /* raw HA state, e.g. "on", "playing", "unavailable" */
+} ui_entity;
+
+/* Outdoor weather for the home screen. temp/high/low are NaN when missing. */
+typedef struct {
+    int known;
+    char condition[24]; /* HA condition: sunny, clear-night, partlycloudy, cloudy, rainy, ... */
+    double temp, high, low;
+    int fahrenheit;     /* unit of temp/high/low */
+    int night;
+} ui_weather;
+
+#define UI_FC_DAYS   5
+#define UI_FC_HOURS  4
+#define UI_MAX_PAGES 3
+#define UI_PAGE_ITEMS 5
+
+typedef struct { char day[8]; char cond[24]; double hi, lo; int rain; } ui_fc_day;   /* rain: %, -1 n/a */
+typedef struct { char time[8]; char cond[24]; double temp; } ui_fc_hour;
+
+typedef struct {
+    int known, fahrenheit;
+    int n_days, n_hours;
+    ui_fc_day d[UI_FC_DAYS];
+    ui_fc_hour h[UI_FC_HOURS];
+} ui_forecast;
+
+typedef struct { char label[40]; char value[28]; } ui_page_item;
+
+typedef struct {
+    char id[16];       /* "calendar", "glance", ... (picks the icon) */
+    char title[24];
+    int n;
+    ui_page_item it[UI_PAGE_ITEMS];
+} ui_page;
+
+typedef struct {
+    ui_entity e[UI_MAX_ENTITIES];
+    int n;
+    ui_weather wx;
+    ui_forecast fc;
+    ui_page pages[UI_MAX_PAGES];
+    int n_pages;
+    unsigned version; /* bumped on every change, so the UI knows to redraw */
+} ui_model;
+
+void ui_model_init(ui_model *m);
+/* Replace the entity list from the entities JSON array. States of entities that are
+ * still listed are kept. Returns the number of entities, or -1 on a malformed message. */
+int ui_model_set_config(ui_model *m, const char *json, size_t len);
+/* Apply a state message for entity_id. Returns 0 if the entity is listed. */
+int ui_model_set_state(ui_model *m, const char *entity_id, const char *json, size_t len);
+/* Apply a weather message. Returns 0 if it had a condition. */
+int ui_model_set_weather(ui_model *m, const char *json, size_t len);
+/* Apply forecast / pages messages. Return 0 on success, -1 if malformed (old data kept). */
+int ui_model_set_forecast(ui_model *m, const char *json, size_t len);
+int ui_model_set_pages(ui_model *m, const char *json, size_t len);
+/* Does the entity have an adjustable level (brightness / volume)? */
+int ui_entity_has_level(const ui_entity *e);
+/* Format commands; return length or -1. */
+int ui_cmd_toggle(const ui_entity *e, char *out, size_t cap);
+int ui_cmd_set_level(const ui_entity *e, int level, char *out, size_t cap);
+const char *ui_entity_state_text(const ui_entity *e, char *buf, size_t cap);
+
+#endif

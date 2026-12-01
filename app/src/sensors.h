@@ -31,6 +31,8 @@ struct backend {
     /* Return next pending input event (type EV_NONE when none). Non-blocking. */
     int  (*next_event)(backend *b, input_event *ev);
     void (*close)(backend *b);
+    /* 1 if someone is close to the display right now (wakes the screen). May be NULL. */
+    int  (*user_near)(backend *b);
     void *priv;
 };
 

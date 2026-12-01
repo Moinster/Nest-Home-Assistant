@@ -1,0 +1,139 @@
+# Screen UI (step 4d)
+
+The nest-ha app draws its own UI on the Nest's round 320×320 screen with
+[LVGL](https://lvgl.io) v8.3.11 (vendored in `app/third_party/lvgl`, MIT). The ring and
+click drive it, and it shows and controls Home Assistant entities over MQTT.
+
+Status 2026-12-01: built and tested **on the PC only** (headless simulator, screenshots
+below, 165 automated checks). Not run on the Nest yet.
+
+## Screens
+
+| Home | Light | Brightness | Media | Volume |
+|---|---|---|---|---|
+| ![](screenshots/ui/02-home.png) | ![](screenshots/ui/03-light-on.png) | ![](screenshots/ui/05-light-adjust.png) | ![](screenshots/ui/06-media.png) | ![](screenshots/ui/07-media-volume.png) |
+
+| Light off | Switch | Scene | Home, no entities yet |
+|---|---|---|---|
+| ![](screenshots/ui/04-light-off.png) | ![](screenshots/ui/08-switch.png) | ![](screenshots/ui/09-scene.png) | ![](screenshots/ui/01-home-no-entities.png) |
+
+### Forecast, Calendar and Glance
+
+| Forecast (hours + days) | Forecast (days only) | Calendar | Glance |
+|---|---|---|---|
+| ![](screenshots/ui/20-forecast.png) | ![](screenshots/ui/24-forecast-days-only.png) | ![](screenshots/ui/21-calendar.png) | ![](screenshots/ui/22-glance.png) |
+
+### Weather backdrop (home screen)
+
+| Sunny | Partly cloudy | Cloudy | Rain | Snow |
+|---|---|---|---|---|
+| ![](screenshots/ui/10-weather-sunny.png) | ![](screenshots/ui/11-weather-partly.png) | ![](screenshots/ui/12-weather-cloudy.png) | ![](screenshots/ui/13-weather-rain.png) | ![](screenshots/ui/14-weather-snow.png) |
+
+| Thunderstorm | Fog | Clear night | Partly cloudy, night |
+|---|---|---|---|
+| ![](screenshots/ui/15-weather-storm.png) | ![](screenshots/ui/16-weather-fog.png) | ![](screenshots/ui/17-weather-clear-night.png) | ![](screenshots/ui/18-weather-cloudy-night.png) |
+
+(Grey corners = outside the round panel. Screenshots use sample data; the clock shows the
+container's UTC time.)
+
+- **Home:** clock, room temperature (°F by default, `--units C`), and humidity from the
+  backplate. The orange ring shows the temperature on a 50–90 °F scale.
+- **Weather:** once HA sends the weather, the home screen gets a dark sky gradient
+  (blue by day, navy at night) with a faded picture at the top: sun, moon and stars,
+  clouds, rain, snow, fog, wind lines or a lightning bolt. Below the room temperature it
+  shows the condition and outdoor temperature, and today's high/low. The clock moves to
+  the bottom. Everything is static (no animation) and only redrawn when the sky changes.
+  With no weather received, the home screen stays plain black. Outdoor temperatures are
+  converted to the screen's unit if HA uses the other one.
+- **Ring order:** Home → **Forecast** → **Calendar** → **Glance** → your devices (and
+  counter-clockwise from home goes straight to the last device). A screen with nothing to
+  show is skipped.
+- **Forecast:** the next 4 hours (time, icon, temperature) and the next 4 days (or 5 days
+  when HA has no hourly forecast): day, icon, rain chance when HA provides it and it's
+  20 % or more, high and low.
+- **Calendar:** the next 4 upcoming events from the chosen calendars, merged in time
+  order: title, and "Today 3:30 PM" / "Tomorrow 5:00 PM" / "Thu Dec 4, all day".
+- **Glance:** up to 4 entities you pick, as name + value (trash day, packages, energy,
+  door locks...). Numbers use HA's display precision, other states HA's translated names.
+- **Browse:** one entity per screen. **Turn** the ring to step through the entities
+  (wraps around). **Click** toggles a light/switch/fan, plays or pauses a media player,
+  or runs a scene/script. **Long-press** goes back home.
+- **Adjust:** clicking a light or media player also opens adjust mode (thick ring, big
+  %). **Turn** to set brightness or volume in 5 % steps; commands are throttled to 4 per
+  second and the final value is always sent. Click toggles again; long-press or 6 s idle
+  goes back to browse.
+- **Idle:** after 30 s with no input the screen returns home and dims to 20 %. After 2 min
+  the backlight turns off. Proximity (the backplate's near-PIR) or the ring wakes it. A
+  ring turn or click while the screen is off only wakes it, so nothing is toggled blind.
+- The ring and click are still published to HA as the `Ring` event entity, so HA
+  automations can use them too.
+
+## MQTT topics
+
+`<base>` = `nest_ha/<node-id>` (default `nest_ha/nest_ha`).
+
+| Topic | Direction | Payload |
+|---|---|---|
+| `<base>/ui/entities` | HA → Nest, retained | `[{"id":"light.kitchen","name":"Kitchen"}, ...]` in display order. Optional `"type"`; otherwise taken from the domain. Max 16 entities. |
+| `<base>/ui/state/<entity_id>` | HA → Nest, retained | `{"state":"on","level":60}`. `level` is 0–100 (brightness % / volume %) or null. A bare `on`/`off` also works. |
+| `<base>/ui/weather` | HA → Nest, retained | `{"condition":"cloudy","temperature":43,"unit":"F","high":47,"low":36,"night":false}`. HA condition names; high/low may be null. |
+| `<base>/ui/forecast` | HA → Nest, retained | `{"unit":"F","days":[{"day":"Tue","cond":"rainy","hi":47,"lo":36,"rain":60}],"hours":[{"time":"4 PM","cond":"cloudy","temp":44}]}`. Up to 5 days and 4 hours; `rain` may be null. |
+| `<base>/ui/pages` | HA → Nest, retained | `[{"id":"calendar","title":"Calendar","items":[{"label":"Dentist","value":"Today 3:30 PM"}]},{"id":"glance","title":"Glance","items":[...]}]`. Up to 3 pages of 5 items, shown in this order; empty pages are skipped. |
+| `<base>/ui/cmd` | Nest → HA | `{"entity_id":"light.kitchen","action":"toggle"}`, `{"entity_id":"light.kitchen","action":"set_level","level":60}`, `{"entity_id":"scene.movie","action":"activate"}` |
+
+Supported domains: `light` (toggle, brightness), `switch`/`fan`/`input_boolean` (toggle),
+`media_player` (play/pause, volume), `scene`/`script` (activate).
+
+## Home Assistant side: blueprint
+
+[`ha/blueprints/nest_ha_screen.yaml`](../ha/blueprints/nest_ha_screen.yaml) is an
+automation blueprint that does all three jobs:
+
+1. On HA start, and whenever the Nest connects (its retained `status` = `online`),
+   publish the entity list and every state.
+2. On any state or attribute change of those entities, publish that entity's state.
+3. Publish the weather entity's condition and temperature, plus today's high/low from
+   `weather.get_forecasts`: on change, at sunrise/sunset (day/night backdrop), and every
+   30 min.
+   It also publishes the forecast: daily (and hourly when the weather integration has it).
+4. Every 5 minutes, publish the Calendar page (next 7 days from the picked calendars, via
+   `calendar.get_events`) and the Glance page (the picked entities).
+5. Carry out commands from `<base>/ui/cmd`. **Only entities picked in the blueprint are
+   accepted**, so anything else that can publish to the broker can't reach other devices.
+
+To use it (not done yet, nothing has been created in HA):
+
+1. **Settings → Automations & scenes → Blueprints → Import blueprint**, and paste the
+   GitHub URL of the file (it has `source_url`, so it can be re-imported after updates).
+2. **Create automation** from it, then pick the entities in the order you want them on the
+   ring and the weather entity (yours is `weather.forecast_home`). Optionally pick
+   calendars (you have Birthdays, Elem calendar, Family, Family calendar) and any entities
+   for Glance. Keep node id `nest_ha` unless the app runs with another `--node-id`.
+
+## Running it
+
+```sh
+# On the PC (inside the toolchain container): tests + screenshots
+scripts/test.sh                      # screenshots land in app/build/screenshots/
+
+# On the Nest (later; needs nlclient stopped, see docs/backplate-protocol.md)
+nest-ha --backend nest --backplate /dev/ttyO2 --display fb --units F
+```
+
+`--display fb` takes over `/dev/fb0` (pans to page 0) and the LM3530 backlight
+(`/sys/class/backlight/3-0036`). It must not run while nlclient is drawing.
+
+## Code
+
+| File | What |
+|---|---|
+| `app/src/ui.c` | LVGL screens, state machine, idle/backlight, command queue |
+| `app/src/ui_weather.c` | Weather backdrop: sky gradient + shapes drawn with LVGL primitives |
+| `app/src/disp.c` | `/dev/fb0` driver, headless sim, backlight, PNG screenshots (no zlib) |
+| `app/src/ui_model.c` | Entity list/state from MQTT, command JSON (no LVGL; unit-tested) |
+| `app/src/json.c` | Tiny JSON reader for those messages |
+| `app/src/lv_conf.h` | LVGL config: 32-bit colour, 192 KB pool, Montserrat 14/20/28/48, dark theme |
+| `app/tests/test_ui_model.c`, `test_ui_flow.c` | JSON/model tests; scripted ring/click run through the real UI |
+
+Known limits / next: illuminance isn't shown (raw ALS counts, no lux calibration yet);
+entity names are ASCII-only with the built-in fonts; the arc doesn't animate.

@@ -1,6 +1,7 @@
-/* nest-ha: Nest Gen 2 -> Home Assistant over MQTT.
+/* nest-ha: Nest Gen 2 -> Home Assistant over MQTT, with its own screen UI.
  *
  * Usage: nest-ha [--backend sim|nest] [--input DEV[,DEV]] [--backplate /dev/ttyO2]
+ *                [--display none|fb[:DEV]|sim] [--units F|C] [--screenshots DIR]
  *                [--host H] [--port P] [--user U] [--pass P]
  *                [--node-id ID] [--name NAME] [--interval SECONDS] [-v]
  * Environment variables NEST_HA_HOST / _PORT / _USER / _PASS are used as defaults.
@@ -10,8 +11,11 @@
 #include "log.h"
 #include "mqtt.h"
 #include "sensors.h"
+#include "ui.h"
+#include "ui_model.h"
 #include "version.h"
 
+#include <math.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,14 +44,34 @@ static const char *env_or(const char *k, const char *def)
     return v && *v ? v : def;
 }
 
+typedef struct {
+    int rediscover;
+    ui_model *model;
+    const char *ui_prefix;   /* "<base>/ui/" */
+} msg_ctx;
+
 static void on_msg(const char *topic, const char *payload, size_t len, void *ctx)
 {
-    int *rediscover = (int *)ctx;
+    msg_ctx *mx = (msg_ctx *)ctx;
+    size_t pl = strlen(mx->ui_prefix);
     LOGD("rx %s: %.*s", topic, (int)len, payload);
     /* HA announces "online" after a restart: re-send discovery + availability. */
     if (!strcmp(topic, "homeassistant/status") && len == 6 && !memcmp(payload, "online", 6))
-        *rediscover = 1;
-    /* Future: HA -> device (display text, selected entity, brightness feedback). */
+        mx->rediscover = 1;
+    if (strncmp(topic, mx->ui_prefix, pl)) return;
+    topic += pl;
+    if (!strcmp(topic, "entities")) {
+        int n = ui_model_set_config(mx->model, payload, len);
+        LOGI("ui: %d entities from HA", n);
+    } else if (!strncmp(topic, "state/", 6)) {
+        ui_model_set_state(mx->model, topic + 6, payload, len);
+    } else if (!strcmp(topic, "weather")) {
+        ui_model_set_weather(mx->model, payload, len);
+    } else if (!strcmp(topic, "forecast")) {
+        ui_model_set_forecast(mx->model, payload, len);
+    } else if (!strcmp(topic, "pages")) {
+        ui_model_set_pages(mx->model, payload, len);
+    }
 }
 
 static void usage(void)
@@ -59,6 +83,9 @@ static void usage(void)
             "  --backplate DEV      talk to the backplate on DEV, e.g. /dev/ttyO2 (nest;\n"
             "                       refused while Nest's nlclient is running)\n"
             "  --backplate-force    open the backplate even if nlclient is running\n"
+            "  --display D          screen: none (default), fb[:/dev/fb0] (Nest), sim (headless)\n"
+            "  --units F|C          temperature units on screen (default F)\n"
+            "  --screenshots DIR    render each screen with sample data to DIR/*.png and exit\n"
             "  --host H --port P    MQTT broker (env NEST_HA_HOST/PORT)\n"
             "  --user U --pass P    MQTT credentials (env NEST_HA_USER/PASS)\n"
             "  --node-id ID         HA node id (default nest_ha)\n"
@@ -67,20 +94,174 @@ static void usage(void)
             "  -v                   verbose\n", NEST_HA_VERSION);
 }
 
+/* ---- UI glue ---- */
+
+static int g_ui;                 /* screen enabled */
+static ui_model g_model;
+static long g_last_ui_sensors;
+
+/* Everything that must keep running whether or not MQTT is connected:
+ * backplate link, ring/click, proximity, screen. Fills *ev with any input event. */
+static void local_tick(backend *be, input_event *ev)
+{
+    long now = mqtt_now_ms();
+    be->next_event(be, ev);
+    if (!g_ui) return;
+    if (ev->type != EV_NONE) ui_on_input(ev);
+    if (be->user_near && be->user_near(be)) ui_on_presence();
+    if (now - g_last_ui_sensors >= 2000) {
+        sensor_state s;
+        if (be->poll_sensors(be, &s) == 0) ui_set_sensors(&s);
+        g_last_ui_sensors = now;
+    }
+    ui_service();
+}
+
+/* Wait ms milliseconds while keeping the device responsive (used while offline). */
+static void local_wait(backend *be, long ms)
+{
+    long end = mqtt_now_ms() + ms;
+    while (!g_stop && mqtt_now_ms() < end) {
+        input_event ev;
+        local_tick(be, &ev);
+        usleep(10000);
+    }
+}
+
+/* Sample data for --screenshots. */
+static const char DEMO_ENTITIES[] =
+    "[{\"id\":\"light.living_room\",\"name\":\"Living room\"},"
+    "{\"id\":\"light.kitchen\",\"name\":\"Kitchen\"},"
+    "{\"id\":\"media_player.sonos\",\"name\":\"Sonos\"},"
+    "{\"id\":\"switch.fan\",\"name\":\"Fan\"},"
+    "{\"id\":\"scene.movie_night\",\"name\":\"Movie night\"}]";
+
+static int shot(const char *dir, const char *name)
+{
+    char path[512];
+    snprintf(path, sizeof path, "%s/%s.png", dir, name);
+    if (ui_screenshot(path) != 0) { LOGE("screenshot %s failed", path); return 1; }
+    return 0;
+}
+
+static int screenshots(const char *dir)
+{
+    static const struct { const char *id, *st; } states[] = {
+        { "light.living_room", "{\"state\":\"on\",\"level\":70}" },
+        { "light.kitchen", "{\"state\":\"off\",\"level\":0}" },
+        { "media_player.sonos", "{\"state\":\"playing\",\"level\":35}" },
+        { "switch.fan", "{\"state\":\"on\"}" },
+    };
+    sensor_state s;
+    size_t i;
+    int rc = 0;
+
+    s.temperature_c = 22.76; s.humidity_pct = 43.4; s.illuminance_lx = NAN; s.occupancy = 1;
+    ui_set_sensors(&s);
+    ui_set_model(&g_model);
+    ui_service();
+    rc |= shot(dir, "01-home-no-entities");
+
+    ui_model_set_config(&g_model, DEMO_ENTITIES, strlen(DEMO_ENTITIES));
+    for (i = 0; i < sizeof states / sizeof states[0]; i++)
+        ui_model_set_state(&g_model, states[i].id, states[i].st, strlen(states[i].st));
+    ui_service();
+    rc |= shot(dir, "02-home");
+    ui_force(UI_BROWSE, 0); rc |= shot(dir, "03-light-on");
+    ui_force(UI_BROWSE, 1); rc |= shot(dir, "04-light-off");
+    ui_force(UI_ADJUST, 0); rc |= shot(dir, "05-light-adjust");
+    ui_force(UI_BROWSE, 2); rc |= shot(dir, "06-media");
+    ui_force(UI_ADJUST, 2); rc |= shot(dir, "07-media-volume");
+    ui_force(UI_BROWSE, 3); rc |= shot(dir, "08-switch");
+    ui_force(UI_BROWSE, 4); rc |= shot(dir, "09-scene");
+
+    /* Weather backdrops on the home screen. */
+    static const struct { const char *name, *json; } wx[] = {
+            { "10-weather-sunny", "{\"condition\":\"sunny\",\"temperature\":58,\"unit\":\"F\",\"high\":63,\"low\":44,\"night\":false}" },
+            { "11-weather-partly", "{\"condition\":\"partlycloudy\",\"temperature\":51,\"unit\":\"F\",\"high\":55,\"low\":40,\"night\":false}" },
+            { "12-weather-cloudy", "{\"condition\":\"cloudy\",\"temperature\":43,\"unit\":\"F\",\"high\":47,\"low\":36,\"night\":false}" },
+            { "13-weather-rain", "{\"condition\":\"rainy\",\"temperature\":41,\"unit\":\"F\",\"high\":45,\"low\":38,\"night\":false}" },
+            { "14-weather-snow", "{\"condition\":\"snowy\",\"temperature\":28,\"unit\":\"F\",\"high\":31,\"low\":19,\"night\":false}" },
+            { "15-weather-storm", "{\"condition\":\"lightning-rainy\",\"temperature\":66,\"unit\":\"F\",\"high\":74,\"low\":60,\"night\":false}" },
+            { "16-weather-fog", "{\"condition\":\"fog\",\"temperature\":39,\"unit\":\"F\",\"night\":false}" },
+            { "17-weather-clear-night", "{\"condition\":\"clear-night\",\"temperature\":34,\"unit\":\"F\",\"high\":48,\"low\":30,\"night\":true}" },
+            { "18-weather-cloudy-night", "{\"condition\":\"partlycloudy\",\"temperature\":36,\"unit\":\"F\",\"high\":48,\"low\":30,\"night\":true}" },
+            { "19-weather-celsius", "{\"condition\":\"rainy\",\"temperature\":5,\"unit\":\"C\",\"high\":7,\"low\":3,\"night\":false}" },
+    };
+    {
+        for (i = 0; i < sizeof wx / sizeof wx[0]; i++) {
+            ui_model_set_weather(&g_model, wx[i].json, strlen(wx[i].json));
+            ui_force(UI_HOME, 0);
+            ui_service();
+            rc |= shot(dir, wx[i].name);
+        }
+    }
+
+    /* Forecast, calendar and glance screens (they come before the devices on the ring). */
+    {
+        static const char fc[] =
+            "{\"unit\":\"F\",\"days\":["
+            "{\"day\":\"Tue\",\"cond\":\"cloudy\",\"hi\":47,\"lo\":36,\"rain\":10},"
+            "{\"day\":\"Wed\",\"cond\":\"rainy\",\"hi\":45,\"lo\":38,\"rain\":80},"
+            "{\"day\":\"Thu\",\"cond\":\"partlycloudy\",\"hi\":50,\"lo\":35,\"rain\":20},"
+            "{\"day\":\"Fri\",\"cond\":\"snowy\",\"hi\":33,\"lo\":24,\"rain\":60},"
+            "{\"day\":\"Sat\",\"cond\":\"sunny\",\"hi\":41,\"lo\":27,\"rain\":0}],"
+            "\"hours\":["
+            "{\"time\":\"4 PM\",\"cond\":\"cloudy\",\"temp\":44},"
+            "{\"time\":\"5 PM\",\"cond\":\"cloudy\",\"temp\":43},"
+            "{\"time\":\"6 PM\",\"cond\":\"rainy\",\"temp\":41},"
+            "{\"time\":\"7 PM\",\"cond\":\"rainy\",\"temp\":40}]}";
+        static const char fc_days_only[] =
+            "{\"unit\":\"F\",\"days\":["
+            "{\"day\":\"Tue\",\"cond\":\"lightning-rainy\",\"hi\":66,\"lo\":58,\"rain\":90},"
+            "{\"day\":\"Wed\",\"cond\":\"partlycloudy\",\"hi\":70,\"lo\":55,\"rain\":10},"
+            "{\"day\":\"Thu\",\"cond\":\"sunny\",\"hi\":74,\"lo\":57,\"rain\":0},"
+            "{\"day\":\"Fri\",\"cond\":\"fog\",\"hi\":63,\"lo\":52},"
+            "{\"day\":\"Sat\",\"cond\":\"windy\",\"hi\":61,\"lo\":49,\"rain\":30}]}";
+        static const char pages[] =
+            "[{\"id\":\"calendar\",\"title\":\"Calendar\",\"items\":["
+            "{\"label\":\"Dentist\",\"value\":\"Today 3:30 PM\"},"
+            "{\"label\":\"Soccer practice\",\"value\":\"Tomorrow 5:00 PM\"},"
+            "{\"label\":\"Mom's birthday\",\"value\":\"Thu, all day\"},"
+            "{\"label\":\"School concert in the main gym\",\"value\":\"Fri 6:30 PM\"}]},"
+            "{\"id\":\"glance\",\"title\":\"Glance\",\"items\":["
+            "{\"label\":\"Trash pickup\",\"value\":\"Tomorrow\"},"
+            "{\"label\":\"Packages\",\"value\":\"2 arriving today\"},"
+            "{\"label\":\"Energy today\",\"value\":\"14.2 kWh\"},"
+            "{\"label\":\"Front door\",\"value\":\"Locked\"}]}]";
+        ui_model_set_weather(&g_model, wx[2].json, strlen(wx[2].json));
+        ui_model_set_forecast(&g_model, fc, strlen(fc));
+        ui_model_set_pages(&g_model, pages, strlen(pages));
+        ui_service();
+        ui_force(UI_BROWSE, 0); rc |= shot(dir, "20-forecast");
+        ui_force(UI_BROWSE, 1); rc |= shot(dir, "21-calendar");
+        ui_force(UI_BROWSE, 2); rc |= shot(dir, "22-glance");
+        ui_force(UI_BROWSE, 3); rc |= shot(dir, "23-first-device-after-pages");
+        ui_model_set_forecast(&g_model, fc_days_only, strlen(fc_days_only));
+        ui_service();
+        ui_force(UI_BROWSE, 0); rc |= shot(dir, "24-forecast-days-only");
+    }
+    LOGI("screenshots written to %s (%s)", dir, rc ? "with errors" : "ok");
+    return rc;
+}
+
 int main(int argc, char **argv)
 {
     const char *backend_name = "nest", *input = NULL, *backplate = NULL;
-    int bp_force = 0;
+    const char *display = "none", *shots = NULL;
+    int bp_force = 0, fahrenheit = 1;
     const char *host = env_or("NEST_HA_HOST", "homeassistant.local");
     int port = atoi(env_or("NEST_HA_PORT", "1883"));
     const char *user = env_or("NEST_HA_USER", NULL);
     const char *pass = env_or("NEST_HA_PASS", NULL);
     const char *node_id = "nest_ha", *name = "Nest";
-    int interval = 30, i, rediscover = 0;
+    int interval = 30, i;
     backend *be;
     ha_ctx ha;
     mqtt_client mc;
     mqtt_opts mo;
+    msg_ctx mx;
+    char ui_prefix[192], ui_sub[200], cmd_topic[200];
     struct sigaction sa;
 
     for (i = 1; i < argc; i++) {
@@ -100,15 +281,28 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--node-id")) node_id = v;
         else if (!strcmp(a, "--name")) name = v;
         else if (!strcmp(a, "--interval")) interval = atoi(v);
+        else if (!strcmp(a, "--display")) display = v;
+        else if (!strcmp(a, "--units")) fahrenheit = (v[0] == 'F' || v[0] == 'f');
+        else if (!strcmp(a, "--screenshots")) shots = v;
         else { usage(); return 2; }
         i++;
     }
     if (interval < 1) interval = 1;
+    ui_model_init(&g_model);
+
+    if (shots) {
+        if (ui_open(strcmp(display, "none") ? display : "sim", fahrenheit) != 0) return 1;
+        return screenshots(shots);
+    }
 
     be = backend_get(backend_name);
     if (!be) { LOGE("unknown backend %s", backend_name); return 2; }
     if (be == &backend_nest) backend_nest_config(backplate, bp_force);
     if (be->open(be, input) != 0) return 1;
+    if (strcmp(display, "none")) {
+        if (ui_open(display, fahrenheit) != 0) LOGE("display %s failed; continuing without it", display);
+        else { g_ui = 1; ui_set_model(&g_model); }
+    }
 
     memset(&sa, 0, sizeof sa);
     sa.sa_handler = on_signal;
@@ -117,6 +311,12 @@ int main(int argc, char **argv)
     signal(SIGPIPE, SIG_IGN);
 
     ha_init(&ha, node_id, name, "homeassistant");
+    snprintf(ui_prefix, sizeof ui_prefix, "%s/ui/", ha.base);
+    snprintf(ui_sub, sizeof ui_sub, "%s/ui/#", ha.base);
+    snprintf(cmd_topic, sizeof cmd_topic, "%s/ui/cmd", ha.base);
+    memset(&mx, 0, sizeof mx);
+    mx.model = &g_model;
+    mx.ui_prefix = ui_prefix;
 
     memset(&mo, 0, sizeof mo);
     mo.host = host;
@@ -134,23 +334,25 @@ int main(int argc, char **argv)
         memset(&mc, 0, sizeof mc);
         mc.fd = -1;
         mc.on_msg = on_msg;
-        mc.cb_ctx = &rediscover;
+        mc.cb_ctx = &mx;
         if (mqtt_connect(&mc, &mo) != 0) {
-            sleep(5);
+            local_wait(be, 5000);
             continue;
         }
         if (ha_publish_discovery(&mc, &ha) != 0 || ha_publish_online(&mc, &ha) != 0) {
             mqtt_disconnect(&mc);
-            sleep(5);
+            local_wait(be, 5000);
             continue;
         }
         mqtt_subscribe(&mc, "homeassistant/status"); /* re-announce when HA restarts */
+        mqtt_subscribe(&mc, ui_sub);                 /* entities + states for the screen */
 
         while (!g_stop) {
             input_event ev;
+            char cmd[256];
             long now = mqtt_now_ms();
-            if (rediscover) {
-                rediscover = 0;
+            if (mx.rediscover) {
+                mx.rediscover = 0;
                 if (ha_publish_discovery(&mc, &ha) != 0 || ha_publish_online(&mc, &ha) != 0) break;
                 last_pub = 0; /* push fresh state too */
             }
@@ -159,19 +361,24 @@ int main(int argc, char **argv)
                 if (be->poll_sensors(be, &s) == 0 && ha_publish_state(&mc, &ha, &s) != 0) break;
                 last_pub = now;
             }
-            be->next_event(be, &ev);
+            local_tick(be, &ev);
             if (ev.type != EV_NONE && ha_publish_event(&mc, &ha, &ev) != 0) break;
-            if (mqtt_loop(&mc, 50) != 0) break;
+            while (g_ui && ui_pop_cmd(cmd, sizeof cmd) > 0) {
+                LOGD("ui cmd %s", cmd);
+                if (mqtt_publish(&mc, cmd_topic, cmd, 0) != 0) break;
+            }
+            if (mqtt_loop(&mc, g_ui ? 10 : 50) != 0) break;
         }
         if (!g_stop) {
             LOGE("connection lost, reconnecting");
             mqtt_disconnect(&mc);
-            sleep(2);
+            local_wait(be, 2000);
         }
     }
 
     mqtt_publish(&mc, ha.avail_topic, "offline", 1);
     mqtt_disconnect(&mc);
+    if (g_ui) ui_close();
     be->close(be);
     return 0;
 }

@@ -34,7 +34,8 @@ See [docs/PLAN.md](docs/PLAN.md) for the roadmap and current status.
 | 3 | Flash NoLongerEvil, confirm Wi-Fi + SSH | **Done** (2026-11-29): flashed, on Wi-Fi, SSH key login works |
 | 4a | On-device inventory over SSH | **Done** ([device-inventory.md](docs/device-inventory.md)) |
 | 4b | Decode the backplate serial protocol | **Done** (2026-12-01): confirmed from a raw capture ([backplate-protocol.md](docs/backplate-protocol.md)) |
-| 4c | Backplate driver in the app (`backend_nest.c` + `bp_proto.c`) | Written and tested on the PC against the capture (`scripts/test.sh`); ARM build OK. **Not run on the Nest yet**: needs nlclient stopped first |
+| 4c | Backplate driver on the Nest | **Tested on the device** (2026-12-01): temperature, humidity, occupancy and ring events reached HA |
+| 4d | Screen UI (LVGL): home + HA entity carousel, ring control | Built and tested on the PC with screenshots ([ui.md](docs/ui.md)); HA blueprint written, not imported yet. Not run on the Nest yet |
 | 4 | Cross toolchain + custom app (sensors, MQTT, then UI) | Toolchain ready; app builds for ARM and works in sim mode ([guide](docs/03-toolchain.md)) |
 | 4e | ESP32 smart base: map 20-pin connector, parts, ESPHome | Parked (stock backplate on 24 V AC chosen 2026-11-28) |
 | 5 | HA side: MQTT broker, entities, dashboards, automations | Mosquitto + MQTT integration set up; sim app verified end-to-end in HA (2026-11-27) |
@@ -43,7 +44,8 @@ See [docs/PLAN.md](docs/PLAN.md) for the roadmap and current status.
 
 ```
 docs/          Plan, hardware notes, step-by-step guides
-app/           nest-ha: the on-device Linux app (C, no external deps)
+app/           nest-ha: the on-device Linux app (C; only dependency is vendored LVGL)
+ha/           Home Assistant blueprint for the screen UI
   src/           main loop, minimal MQTT client, HA discovery, sensor backends
 stand/         Parametric OpenSCAD desk stand + sensor base (draft, needs measurements)
 esphome/       ESPHome config for the ESP32 smart base

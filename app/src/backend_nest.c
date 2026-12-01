@@ -52,8 +52,8 @@ typedef struct {
     int bp_force;
     int bp_fd;
     bp_link_state bp_link;
-    long bp_reset_ms, bp_last_rx_ms, bp_last_poll_ms, last_motion_ms;
-    unsigned bp_resets;
+    long bp_reset_ms, bp_last_rx_ms, bp_last_poll_ms, last_motion_ms, last_near_ms;
+    unsigned bp_resets, logged_status_seq;
     bp_parser parser;
     bp_state st;
 } nest_priv;
@@ -171,7 +171,7 @@ static void bp_on_frame(nest_priv *p, const bp_frame *f)
         p->last_motion_ms = now;
         break;
     case BP_MSG_NEAR_PIR:
-        if (p->st.near_pir >= NEAR_PIR_THRESHOLD) p->last_motion_ms = now;
+        if (p->st.near_pir >= NEAR_PIR_THRESHOLD) p->last_motion_ms = p->last_near_ms = now;
         break;
     case BP_MSG_TEXT:
         LOGI("backplate: \"%s\"", p->st.text);
@@ -286,9 +286,11 @@ static int nest_poll(backend *b, sensor_state *out)
     if (p->bp_link != BPS_RUN) out->occupancy = -1;
     else out->occupancy = (p->last_motion_ms && now - p->last_motion_ms < OCCUPANCY_HOLD_MS) ? 1 : 0;
 
-    if (p->st.status_seq)
+    if (p->st.status_seq && p->st.status_seq != p->logged_status_seq) {
+        p->logged_status_seq = p->st.status_seq;
         LOGD("backplate: vi %.2fV vb %.3fV wires %02x | als %u/%u near %u",
              p->st.st_vi_v, p->st.st_vb_v, p->st.st_wires, p->st.als_ir, p->st.als_vis, p->st.near_pir);
+    }
     return 0;
 }
 
@@ -333,4 +335,10 @@ static void nest_close(backend *b)
     if (p->bp_fd >= 0) close(p->bp_fd);
 }
 
-backend backend_nest = { "nest", nest_open, nest_poll, nest_next_event, nest_close, NULL };
+static int nest_user_near(backend *b)
+{
+    nest_priv *p = (nest_priv *)b->priv;
+    return p && p->last_near_ms && now_ms() - p->last_near_ms < 1500;
+}
+
+backend backend_nest = { "nest", nest_open, nest_poll, nest_next_event, nest_close, NULL, nest_user_near };

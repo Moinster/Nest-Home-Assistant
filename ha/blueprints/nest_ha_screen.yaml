@@ -1,0 +1,310 @@
+blueprint:
+  name: Nest HA screen
+  description: >
+    Shows the chosen entities on the Nest's screen (nest-ha app) and lets its ring control
+    them. Publishes the entity list and states to MQTT for the Nest, and carries out the
+    toggle / brightness / volume commands it sends back. Only entities picked here can be
+    controlled from the Nest. Also sends the outdoor weather and forecast, upcoming
+    calendar events and a "glance" list of any entities, each shown on its own screen.
+    Topics are described in docs/ui.md.
+  domain: automation
+  author: Nest-HA project
+  source_url: https://github.com/Moinster/Nest-Home-Assistant/blob/main/ha/blueprints/nest_ha_screen.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    node_id:
+      name: Nest node id
+      description: The --node-id the nest-ha app runs with (MQTT topics are nest_ha/<node id>/...).
+      default: nest_ha
+      selector:
+        text:
+    entities:
+      name: Entities on the Nest
+      description: In the order they should appear when turning the ring.
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain:
+                - light
+                - switch
+                - fan
+                - input_boolean
+                - media_player
+                - scene
+                - script
+    weather_entity:
+      name: Weather
+      description: Shown in the background of the Nest's home screen (e.g. weather.forecast_home).
+      selector:
+        entity:
+          filter:
+            - domain: weather
+    calendars:
+      name: Calendars (optional)
+      description: Upcoming events (next 7 days) from these calendars get a Calendar screen.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: calendar
+    glance_entities:
+      name: Glance entities (optional)
+      description: >
+        Shown as name + value on a Glance screen (trash day, packages, energy, doors...).
+        Up to 5; the entity's name is used, so rename it in HA to change the label.
+      default: []
+      selector:
+        entity:
+          multiple: true
+
+# Commands must run in order (toggle, then brightness), and a burst of state changes
+# must all be published: queue them.
+mode: queued
+max: 25
+max_exceeded: silent
+
+trigger_variables:
+  node_id: !input node_id
+
+variables:
+  ents: !input entities
+  wx: !input weather_entity
+  cals: !input calendars
+  glance: !input glance_entities
+  base: "nest_ha/{{ node_id }}/ui"
+
+triggers:
+  - trigger: homeassistant
+    event: start
+    id: announce
+  # The Nest app publishes "online" (retained) whenever it (re)connects.
+  - trigger: mqtt
+    topic: "nest_ha/{{ node_id }}/status"
+    payload: "online"
+    id: announce
+  # No to/from: attribute changes (brightness, volume) fire too.
+  - trigger: state
+    entity_id: !input entities
+    id: state
+  - trigger: mqtt
+    topic: "nest_ha/{{ node_id }}/ui/cmd"
+    id: cmd
+  # Weather: on change, at sunrise/sunset (day/night backdrop), and every 30 min for
+  # the forecast's high/low.
+  - trigger: state
+    entity_id: !input weather_entity
+    id: weather
+  - trigger: state
+    entity_id: sun.sun
+    id: weather
+  - trigger: time_pattern
+    minutes: "/30"
+    id: weather
+  # Calendar + glance screens: refreshed every 5 minutes.
+  - trigger: time_pattern
+    minutes: "/5"
+    id: pages
+
+actions:
+  - choose:
+      # Entity list (retained), then every state.
+      - conditions:
+          - condition: trigger
+            id: announce
+        sequence:
+          - action: mqtt.publish
+            data:
+              topic: "{{ base }}/entities"
+              retain: true
+              payload: >-
+                {% set ns = namespace(l=[]) %}
+                {% for e in ents %}
+                {% set ns.l = ns.l + [{'id': e, 'name': state_attr(e, 'friendly_name') or e}] %}
+                {% endfor %}
+                {{ ns.l | to_json }}
+
+      # Command from the ring. Only entities picked above are accepted.
+      - conditions:
+          - condition: trigger
+            id: cmd
+          - condition: template
+            value_template: >-
+              {{ trigger.payload_json is defined and trigger.payload_json.entity_id is defined
+                 and trigger.payload_json.entity_id in ents }}
+        sequence:
+          - variables:
+              eid: "{{ trigger.payload_json.entity_id }}"
+              act: "{{ trigger.payload_json.action }}"
+              dom: "{{ eid.split('.')[0] }}"
+              lvl: "{{ trigger.payload_json.level | default(0) | int(0) }}"
+          - choose:
+              - conditions: "{{ act == 'toggle' and dom == 'media_player' }}"
+                sequence:
+                  - action: media_player.media_play_pause
+                    target:
+                      entity_id: "{{ eid }}"
+              - conditions: "{{ act == 'toggle' }}"
+                sequence:
+                  - action: homeassistant.toggle
+                    target:
+                      entity_id: "{{ eid }}"
+              - conditions: "{{ act == 'activate' and dom in ['scene', 'script'] }}"
+                sequence:
+                  - action: "{{ dom }}.turn_on"
+                    target:
+                      entity_id: "{{ eid }}"
+              - conditions: "{{ act == 'set_level' and dom == 'light' }}"
+                sequence:
+                  - action: light.turn_on
+                    target:
+                      entity_id: "{{ eid }}"
+                    data:
+                      brightness_pct: "{{ lvl }}"
+              - conditions: "{{ act == 'set_level' and dom == 'media_player' }}"
+                sequence:
+                  - action: media_player.volume_set
+                    target:
+                      entity_id: "{{ eid }}"
+                    data:
+                      volume_level: "{{ lvl / 100 }}"
+
+  # After an announce, publish every state; after a state change, just that entity.
+  - if:
+      - condition: trigger
+        id:
+          - announce
+          - state
+    then:
+      - repeat:
+          for_each: "{{ ents if trigger.id == 'announce' else [trigger.entity_id] }}"
+          sequence:
+            - action: mqtt.publish
+              data:
+                topic: "{{ base }}/state/{{ repeat.item }}"
+                retain: true
+                payload: >-
+                  {% set e = repeat.item %}
+                  {% set d = e.split('.')[0] %}
+                  {% if d == 'light' %}
+                    {% set lvl = ((state_attr(e, 'brightness') or 0) * 100 / 255) | round(0) | int if is_state(e, 'on') else 0 %}
+                  {% elif d == 'media_player' and state_attr(e, 'volume_level') is not none %}
+                    {% set lvl = (state_attr(e, 'volume_level') * 100) | round(0) | int %}
+                  {% else %}
+                    {% set lvl = none %}
+                  {% endif %}
+                  {{ {'state': states(e), 'level': lvl} | to_json }}
+
+  # Outdoor weather for the home screen (on announce and on weather triggers).
+  - if:
+      - condition: trigger
+        id:
+          - announce
+          - weather
+    then:
+      - action: weather.get_forecasts
+        target:
+          entity_id: "{{ wx }}"
+        data:
+          type: daily
+        response_variable: fc
+        continue_on_error: true
+      - action: mqtt.publish
+        data:
+          topic: "{{ base }}/weather"
+          retain: true
+          payload: >-
+            {% set days = fc[wx].forecast if fc is defined and wx in fc else [] %}
+            {% set today = days[0] if days | count > 0 else {} %}
+            {% set unit = state_attr(wx, 'temperature_unit') or '' %}
+            {{ {'condition': states(wx),
+                'temperature': state_attr(wx, 'temperature'),
+                'unit': 'F' if 'F' in unit else 'C',
+                'high': today.get('temperature'),
+                'low': today.get('templow'),
+                'night': is_state('sun.sun', 'below_horizon')} | to_json }}
+      - action: weather.get_forecasts
+        target:
+          entity_id: "{{ wx }}"
+        data:
+          type: hourly
+        response_variable: fh
+        continue_on_error: true
+      - action: mqtt.publish
+        data:
+          topic: "{{ base }}/forecast"
+          retain: true
+          payload: >-
+            {% set days = fc[wx].forecast if fc is defined and wx in fc else [] %}
+            {% set hours = fh[wx].forecast if fh is defined and wx in fh else [] %}
+            {% set unit = state_attr(wx, 'temperature_unit') or '' %}
+            {% set ns = namespace(d=[], h=[]) %}
+            {% for f in days[:5] %}
+              {% set ns.d = ns.d + [{'day': as_timestamp(f.datetime) | timestamp_custom('%a'),
+                                     'cond': f.condition, 'hi': f.temperature, 'lo': f.get('templow'),
+                                     'rain': f.get('precipitation_probability')}] %}
+            {% endfor %}
+            {% for f in hours[1:5] %}
+              {% set ns.h = ns.h + [{'time': as_timestamp(f.datetime) | timestamp_custom('%-I %p'),
+                                     'cond': f.condition, 'temp': f.temperature}] %}
+            {% endfor %}
+            {{ {'unit': 'F' if 'F' in unit else 'C', 'days': ns.d, 'hours': ns.h} | to_json }}
+
+  # Calendar and glance screens (on announce and every 5 minutes). Screens with nothing
+  # to show are left out; the Nest skips them.
+  - if:
+      - condition: trigger
+        id:
+          - announce
+          - pages
+    then:
+      - if:
+          - condition: template
+            value_template: "{{ cals | count > 0 }}"
+        then:
+          - action: calendar.get_events
+            target:
+              entity_id: "{{ cals }}"
+            data:
+              duration:
+                days: 7
+            response_variable: cal
+            continue_on_error: true
+      - action: mqtt.publish
+        data:
+          topic: "{{ base }}/pages"
+          retain: true
+          payload: >-
+            {% set pages = namespace(l=[]) %}
+            {% if cals | count > 0 %}
+              {% set ev = namespace(l=[]) %}
+              {% for c in cals %}
+                {% for e in (cal[c].events if cal is defined and c in cal else []) %}
+                  {% set ev.l = ev.l + [e] %}
+                {% endfor %}
+              {% endfor %}
+              {% set items = namespace(l=[]) %}
+              {% for e in (ev.l | sort(attribute='start'))[:5] %}
+                {% set allday = 'T' not in e.start %}
+                {% set d = as_datetime(e.start) if allday else as_local(as_datetime(e.start)) %}
+                {% set dd = d.date() %}
+                {% set today = now().date() %}
+                {% set day = 'Today' if dd == today else ('Tomorrow' if dd == today + timedelta(days=1) else d.strftime('%a %b %-d')) %}
+                {% set items.l = items.l + [{'label': (e.summary or 'Event')[:38],
+                                             'value': day ~ (', all day' if allday else ' ' ~ d.strftime('%-I:%M %p'))}] %}
+              {% endfor %}
+              {% set pages.l = pages.l + [{'id': 'calendar', 'title': 'Calendar', 'items': items.l}] %}
+            {% endif %}
+            {% if glance | count > 0 %}
+              {% set items = namespace(l=[]) %}
+              {% for e in glance[:5] %}
+                {% set u = state_attr(e, 'unit_of_measurement') %}
+                {% set v = states(e, rounded=True) if is_number(states(e)) else state_translated(e) %}
+                {% set items.l = items.l + [{'label': (state_attr(e, 'friendly_name') or e)[:38],
+                                             'value': (v ~ (' ' ~ u if u else ''))[:26]}] %}
+              {% endfor %}
+              {% set pages.l = pages.l + [{'id': 'glance', 'title': 'Glance', 'items': items.l}] %}
+            {% endif %}
+            {{ pages.l | to_json }}
