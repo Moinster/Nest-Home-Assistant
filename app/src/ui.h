@@ -13,8 +13,13 @@
 #include <stddef.h>
 #include "sensors.h"
 #include "ui_model.h"
+#include "settings.h"
 
-typedef enum { UI_HOME = 0, UI_BROWSE, UI_ADJUST } ui_mode;
+typedef enum { UI_HOME = 0, UI_BROWSE, UI_ADJUST,
+               UI_SETTINGS, UI_SET_EDIT, UI_WIFI, UI_ABOUT } ui_mode;
+
+/* Actions the UI asks main() to carry out (ui_take_action). */
+typedef enum { UI_ACT_NONE = 0, UI_ACT_REBOOT } ui_action;
 
 /* display: "fb", "fb:/dev/fb0" or "sim". fahrenheit: show °F. Returns 0 on success. */
 int  ui_open(const char *display, int fahrenheit);
@@ -30,8 +35,15 @@ void ui_service(void);
 int  ui_pop_cmd(char *out, size_t cap);
 void ui_close(void);
 
+/* Settings: adds a Settings stop at the end of the ring. The UI edits *s in place and
+ * calls changed(s) after every change (main applies + saves). NULL disables Settings. */
+void ui_set_settings(settings *s, void (*changed)(const settings *s));
+/* Pending action requested on the Settings screen (cleared when read). */
+ui_action ui_take_action(void);
+
 /* For screenshots/tests. */
 void ui_force(ui_mode mode, int sel);
+void ui_force_setting_row(int row);
 int  ui_screenshot(const char *png_path);
 ui_mode ui_get_mode(void);
 int  ui_get_sel(void);

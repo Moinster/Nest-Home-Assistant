@@ -302,7 +302,12 @@ actions:
               {% for e in glance[:5] %}
                 {% set u = state_attr(e, 'unit_of_measurement') %}
                 {% set v = states(e, rounded=True) if is_number(states(e)) else state_translated(e) %}
-                {% set items.l = items.l + [{'label': (state_attr(e, 'friendly_name') or e)[:38],
+                {# Drop the device name HA puts in front ('blink Home Blink' -> 'Blink'). #}
+                {% set fn = state_attr(e, 'friendly_name') or e %}
+                {% set did = device_id(e) %}
+                {% set dn = (device_attr(did, 'name_by_user') or device_attr(did, 'name')) if did else none %}
+                {% set label = fn[dn | length:] | trim if dn and fn.startswith(dn ~ ' ') else fn %}
+                {% set items.l = items.l + [{'label': label[:38],
                                              'value': (v ~ (' ' ~ u if u else ''))[:26]}] %}
               {% endfor %}
               {% set pages.l = pages.l + [{'id': 'glance', 'title': 'Glance', 'items': items.l}] %}

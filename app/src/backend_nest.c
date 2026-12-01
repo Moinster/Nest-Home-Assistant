@@ -31,8 +31,6 @@
 
 #define LONG_PRESS_MS      800
 #define BEEPER_DEV         "/dev/input/event0" /* pwm-beeper, EV_SND/SND_TONE */
-#define TICK_HZ            2500
-#define TICK_MS            6
 #define RING_IDLE_RESET_MS 400   /* forget a partial ring step after this much stillness */
 #define MAX_INPUTS         4
 #define DEFAULT_INPUTS     "/dev/input/event1,/dev/input/event2"
@@ -75,9 +73,13 @@ static int g_ring_counts = 8;
 void backend_nest_ring_counts(int counts) { if (counts > 0) g_ring_counts = counts; }
 
 /* Short tick from the beeper on every ring step, like the Nest's own UI. */
-static int g_click = 1;
+static int g_click = 1;          /* 0 off, 1 classic, 2 soft, 3 sharp */
+/* The ring sensor counts the opposite way to what users expect: clockwise must move
+ * forward (2026-12-01 test), so its counts are negated unless --ring-reverse is given. */
+static int g_ring_sign = -1;
 
-void backend_nest_click(int on) { g_click = on; }
+void backend_nest_click(int style) { g_click = style < 0 ? 0 : style > 3 ? 3 : style; }
+void backend_nest_ring_reverse(int reverse) { g_ring_sign = reverse ? 1 : -1; }
 static int g_cfg_bp_force;
 
 /* Called from main() before open(). */
@@ -275,9 +277,18 @@ static void tone(nest_priv *p, int hz)
 
 static void tick(nest_priv *p)
 {
+    /* A click is a very short pulse; the tone is stopped after a precise sleep rather
+     * than on the next loop pass (which made the first version a ~10 ms beep). */
+    /* "Classic" copies the stock Nest click, measured on the device by tracing nlclient:
+     * KIOCSOUND on /dev/tty0 with 1193180/596 = 2000 Hz for ~5-6 ms (its config:
+     * clickfrequency=2000, clickduration=3), on this same pwm-beeper. */
+    static const struct { int hz, us; } styles[4] = {
+        { 0, 0 }, { 2000, 5500 }, { 1200, 1500 }, { 3500, 700 }
+    };
     if (!g_click || p->beep_fd < 0) return;
-    tone(p, TICK_HZ);
-    p->beep_until_ms = now_ms() + TICK_MS;
+    tone(p, styles[g_click].hz);
+    usleep(styles[g_click].us);
+    tone(p, 0);
 }
 
 static void beeper_service(nest_priv *p)
@@ -360,7 +371,7 @@ static int nest_next_event(backend *b, input_event *ev)
                 int steps;
                 if (now - p->ring_last_ms > RING_IDLE_RESET_MS) p->ring_acc = 0;
                 p->ring_last_ms = now;
-                p->ring_acc += ie.value;
+                p->ring_acc += g_ring_sign * ie.value;
                 steps = p->ring_acc / g_ring_counts;  /* truncates toward zero, both directions */
                 if (steps) {
                     p->ring_acc -= steps * g_ring_counts;

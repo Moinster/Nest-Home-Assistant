@@ -23,6 +23,12 @@ below, 165 automated checks). Not run on the Nest yet.
 |---|---|---|---|
 | ![](screenshots/ui/20-forecast.png) | ![](screenshots/ui/24-forecast-days-only.png) | ![](screenshots/ui/21-calendar.png) | ![](screenshots/ui/22-glance.png) |
 
+### Settings
+
+| Settings stop | List | Brightness | Wi-Fi setup | About |
+|---|---|---|---|---|
+| ![](screenshots/ui/25-settings-cover.png) | ![](screenshots/ui/26-settings-list.png) | ![](screenshots/ui/28-settings-brightness.png) | ![](screenshots/ui/29-settings-wifi.png) | ![](screenshots/ui/30-settings-about.png) |
+
 ### Weather backdrop (home screen)
 
 | Sunny | Partly cloudy | Cloudy | Rain | Snow |
@@ -55,6 +61,19 @@ container's UTC time.)
   order: title, and "Today 3:30 PM" / "Tomorrow 5:00 PM" / "Thu Dec 4, all day".
 - **Glance:** up to 4 entities you pick, as name + value (trash day, packages, energy,
   door locks...). Numbers use HA's display precision, other states HA's translated names.
+- **Settings** (the last stop on the ring; also reachable when HA has sent nothing):
+  click to open the list, turn to pick a row, click to change, hold to go back.
+  - **Wi-Fi:** shows the network, signal and IP, plus a QR code for the setup page and a
+    4-digit PIN (see below).
+  - **Brightness** (turn to set, 10-100 %), **Ring click** off/classic/soft/sharp (classic = the stock Nest click: 2 kHz for ~5.5 ms on the pwm-beeper, measured by tracing the Nest's app),
+    **Units** °F/°C, **Clock** 12 h (5:38 PM) / 24 h, **Ring speed** fast/normal/slow
+    (8/14/20 sensor counts per step), **Screen off** after 1/2/5/10 min or never.
+  - **About:** app version, IP, Wi-Fi network, uptime.
+  - **Restart:** click twice within 4 s to reboot the Nest.
+  - Saved to `/media/data/nest-ha.conf` (survives reboots; `--config` to change).
+    `--units`, `--ring-step` and `--click` on the command line override the file.
+  - Clockwise moves forward (the ring sensor counts the other way, so the driver negates
+    it; `--ring-reverse 1` restores the raw direction).
 - **Browse:** one entity per screen. **Turn** the ring to step through the entities
   (wraps around). **Click** toggles a light/switch/fan, plays or pauses a media player,
   or runs a scene/script. **Long-press** goes back home.
@@ -110,6 +129,23 @@ To use it (not done yet, nothing has been created in HA):
    calendars (you have Birthdays, Elem calendar, Family, Family calendar) and any entities
    for Glance. Keep node id `nest_ha` unless the app runs with another `--node-id`.
 
+## Wi-Fi setup page
+
+The app serves a small page on port **8081** (`--setup-port`, 0 = off; port 8080 is
+NoLongerEvil's). It only accepts a change while **Settings › Wi-Fi** is open on the Nest,
+and only with the 4-digit PIN shown there. The PIN works once, and 5 wrong tries get a
+new one. So changing the Wi-Fi needs someone standing at the Nest.
+
+1. On the Nest: Settings › Wi-Fi. Scan the QR code (or type the address shown).
+2. On the page: enter the PIN, pick a network (or type a hidden one), enter the password.
+3. The app writes a connman provisioning file (`nest-ha-wifi.config`), and connman joins
+   that network. If it's a different network, the Nest gets a new address there.
+
+The page scans with `iw` when it opens, which blocks the app for a couple of seconds.
+On the Nest, `/var/lib/connman` links to `/media/user-config/connman` (persistent), and
+its connman (Nest build) loads `*.config` provisioning files from there via inotify
+(checked read-only on 2026-12-01).
+
 ## Running it
 
 ```sh
@@ -129,6 +165,9 @@ nest-ha --backend nest --backplate /dev/ttyO2 --display fb --units F
 |---|---|
 | `app/src/ui.c` | LVGL screens, state machine, idle/backlight, command queue |
 | `app/src/ui_weather.c` | Weather backdrop: sky gradient + shapes drawn with LVGL primitives |
+| `app/src/settings.c` | Settings file (key=value, integers only) |
+| `app/src/net.c` | Wi-Fi status/scan (`iw`, SIOCGIFADDR) and connman provisioning; fake network for the PC |
+| `app/src/websetup.c` | Wi-Fi setup page: tiny non-blocking HTTP server, PIN, form handling |
 | `app/src/disp.c` | `/dev/fb0` driver, headless sim, backlight, PNG screenshots (no zlib) |
 | `app/src/ui_model.c` | Entity list/state from MQTT, command JSON (no LVGL; unit-tested) |
 | `app/src/json.c` | Tiny JSON reader for those messages |

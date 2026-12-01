@@ -5,6 +5,9 @@
 #include "log.h"
 #include "ui_tick.h"
 #include "ui_weather.h"
+#include "net.h"
+#include "websetup.h"
+#include "version.h"
 #include "lvgl/lvgl.h"
 
 #include <math.h>
@@ -14,11 +17,12 @@
 #include <time.h>
 
 #define IDLE_HOME_MS    30000L   /* back to HOME */
-#define IDLE_DIM_MS     30000L   /* dim backlight */
-#define IDLE_OFF_MS     120000L  /* backlight off */
+#define IDLE_DIM_MS     (U.set ? U.set->dim_s * 1000L : 30000L)   /* dim backlight */
+#define IDLE_OFF_MS     (U.set ? U.set->off_s * 1000L : 120000L)  /* backlight off */
+#define IDLE_WIFI_MS    300000L  /* the Wi-Fi setup screen stays open longer */
 #define ADJUST_IDLE_MS  6000L    /* ADJUST -> BROWSE */
 #define LEVEL_SEND_MS   250L     /* throttle set_level commands while turning */
-#define BL_ACTIVE       100
+#define BL_ACTIVE       (U.set ? U.set->brightness : 100)
 #define BL_DIM          20
 #define LEVEL_STEP      5
 #define CMDQ            8
@@ -37,28 +41,40 @@ static struct {
     long adj_last_send_ms;
     char cmdq[CMDQ][192];
     int cq_head, cq_n;
-    char last_clock[8];
+    char last_clock[12];
     /* widgets */
     lv_obj_t *home, *clock, *temp, *temp_unit, *hum, *hint, *temp_arc, *wx_layer, *outside, *hilo;
     char wx_drawn[32];        /* condition + night the backdrop was drawn for */
     lv_obj_t *ent, *e_arc, *e_icon, *e_name, *e_state, *e_level, *e_pos, *e_hint;
     lv_obj_t *fcv, *pgv;      /* forecast and list (calendar/glance) views, rebuilt on draw */
+    lv_obj_t *setv;           /* settings cover / list / Wi-Fi / about, rebuilt on draw */
+    settings *set;
+    void (*set_changed)(const settings *s);
+    int set_row, wifi_pin;
+    long wifi_drawn_ms, confirm_ms;
+    ui_action action;
 } U;
+
+static void show(ui_mode m);
 
 /* The ring steps through "slots": forecast, info pages, then the HA entities.
  * Slots without data are skipped. */
-typedef enum { SL_FORECAST = 0, SL_PAGE, SL_ENTITY } slot_kind;
+typedef enum { SL_FORECAST = 0, SL_PAGE, SL_ENTITY, SL_SETTINGS } slot_kind;
 typedef struct { slot_kind k; int i; } slot_t;
-#define MAX_SLOTS (1 + UI_MAX_PAGES + UI_MAX_ENTITIES)
+#define MAX_SLOTS (2 + UI_MAX_PAGES + UI_MAX_ENTITIES)
 
 static int build_slots(slot_t *out)
 {
     int n = 0, i;
-    if (!U.model) return 0;
+    if (!U.model) {
+        if (U.set) { out[0].k = SL_SETTINGS; out[0].i = 0; return 1; }
+        return 0;
+    }
     if (U.model->fc.known && U.model->fc.n_days > 0) { out[n].k = SL_FORECAST; out[n].i = 0; n++; }
     for (i = 0; i < U.model->n_pages; i++)
         if (U.model->pages[i].n > 0) { out[n].k = SL_PAGE; out[n].i = i; n++; }
     for (i = 0; i < U.model->n; i++) { out[n].k = SL_ENTITY; out[n].i = i; n++; }
+    if (U.set) { out[n].k = SL_SETTINGS; out[n].i = 0; n++; }
     return n;
 }
 
@@ -185,6 +201,7 @@ static void build(void)
 
     U.fcv = page();
     U.pgv = page();
+    U.setv = page();
 }
 
 /* ---- drawing ---- */
@@ -278,11 +295,15 @@ static void draw_home(void)
 
 static void draw_clock(void)
 {
-    char buf[8];
+    char buf[12];
     time_t t = time(NULL);
     struct tm tm;
     localtime_r(&t, &tm);
-    snprintf(buf, sizeof buf, "%d:%02d", tm.tm_hour, tm.tm_min);
+    if (U.set && !U.set->clock24)
+        snprintf(buf, sizeof buf, "%d:%02d %s", tm.tm_hour % 12 ? tm.tm_hour % 12 : 12, tm.tm_min,
+                 tm.tm_hour < 12 ? "AM" : "PM");
+    else
+        snprintf(buf, sizeof buf, "%d:%02d", tm.tm_hour, tm.tm_min);
     if (strcmp(buf, U.last_clock)) {
         strcpy(U.last_clock, buf);
         lv_label_set_text(U.clock, buf);
@@ -430,6 +451,243 @@ static void draw_page(int idx)
     pos_label(U.pgv);
 }
 
+/* ---- settings ---- */
+
+enum { R_WIFI = 0, R_BRIGHT, R_CLICK, R_UNITS, R_CLOCK, R_RING, R_OFF, R_ABOUT, R_RESTART, R_COUNT };
+static const char *const ROW_NAMES[R_COUNT] = {
+    "Wi-Fi", "Brightness", "Ring click", "Units", "Clock", "Ring speed", "Screen off", "About", "Restart"
+};
+
+static void row_value(int r, char *buf, size_t cap)
+{
+    settings *s = U.set;
+    buf[0] = 0;
+    switch (r) {
+    case R_WIFI: {
+        net_status st;
+        net_get_status(&st);
+        snprintf(buf, cap, "%s", st.connected ? st.ssid : "Off");
+        break;
+    }
+    case R_BRIGHT: snprintf(buf, cap, "%d%%", s->brightness); break;
+    case R_CLICK: {
+        static const char *const st[4] = { "Off", "Classic", "Soft", "Sharp" };
+        snprintf(buf, cap, "%s", st[s->click & 3]);
+        break;
+    }
+    case R_CLOCK:  snprintf(buf, cap, "%s", s->clock24 ? "24 h" : "12 h"); break;
+    case R_UNITS:  snprintf(buf, cap, "%s", s->fahrenheit ? "\xc2\xb0" "F" : "\xc2\xb0" "C"); break;
+    case R_RING:   snprintf(buf, cap, "%s", s->ring_step <= 10 ? "Fast" : s->ring_step >= 18 ? "Slow" : "Normal"); break;
+    case R_OFF:
+        if (s->off_s >= 24 * 3600) snprintf(buf, cap, "Never");
+        else snprintf(buf, cap, "%d min", s->off_s / 60);
+        break;
+    case R_RESTART: snprintf(buf, cap, "%s", U.confirm_ms && now_ms() - U.confirm_ms < 4000 ? "Click again" : ""); break;
+    default: break;
+    }
+}
+
+static void settings_changed(void)
+{
+    settings_clamp(U.set);
+    U.fahrenheit = U.set->fahrenheit;
+    if (U.set_changed) U.set_changed(U.set);
+}
+
+static void draw_settings_cover(void)
+{
+    char pos[16];
+    lv_obj_clean(U.setv);
+    at(U.setv, &lv_font_montserrat_48, C_DIM, 0, -40, LV_SYMBOL_SETTINGS);
+    at(U.setv, &lv_font_montserrat_28, C_TEXT, 0, 20, "Settings");
+    at(U.setv, &lv_font_montserrat_14, C_DIM, 0, 60, "Click to open");
+    snprintf(pos, sizeof pos, "%d / %d", U.sel + 1, slot_count());
+    at(U.setv, &lv_font_montserrat_14, C_DIM, 0, 126, pos);
+}
+
+static void draw_settings_list(void)
+{
+    int i;
+    char val[40];
+    lv_obj_clean(U.setv);
+    at(U.setv, &lv_font_montserrat_14, C_DIM, 0, -126, "Settings");
+    /* 5 visible rows, the selected one in the middle. */
+    for (i = -2; i <= 2; i++) {
+        int r = U.set_row + i, y = i * 40, sel = i == 0;
+        lv_obj_t *l, *v;
+        if (r < 0 || r >= R_COUNT) continue;
+        if (sel) {
+            lv_obj_t *pill = lv_obj_create(U.setv);
+            lv_obj_remove_style_all(pill);
+            lv_obj_set_size(pill, 260, 36);
+            lv_obj_align(pill, LV_ALIGN_CENTER, 0, y);
+            lv_obj_set_style_radius(pill, 18, 0);
+            lv_obj_set_style_bg_color(pill, lv_color_hex(U.mode == UI_SET_EDIT ? 0x5a4410 : 0x2a2f38), 0);
+            lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
+        }
+        row_value(r, val, sizeof val);
+        l = at(U.setv, &lv_font_montserrat_20, sel ? C_TEXT : C_DIM, 0, y, ROW_NAMES[r]);
+        lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_LEFT, 0);
+        lv_obj_set_width(l, 130);
+        lv_obj_align(l, LV_ALIGN_CENTER, -50, y);
+        v = at(U.setv, &lv_font_montserrat_20, sel && U.mode == UI_SET_EDIT ? C_LIGHT : sel ? C_TEXT : C_DIM, 0, y, val);
+        lv_label_set_long_mode(v, LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_align(v, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_set_size(v, 100, lv_font_get_line_height(&lv_font_montserrat_20));
+        lv_obj_align(v, LV_ALIGN_CENTER, 65, y);
+    }
+    at(U.setv, &lv_font_montserrat_14, C_DIM, 0, 118,
+       U.mode == UI_SET_EDIT ? "Turn to change, click to save" : "Hold to go back");
+}
+
+static void draw_wifi(void)
+{
+    net_status st;
+    char buf[96];
+    lv_obj_t *qr;
+    net_get_status(&st);
+    lv_obj_clean(U.setv);
+    at(U.setv, &lv_font_montserrat_20, C_TEXT, 0, -118, "Wi-Fi");
+    if (st.connected && st.strength >= 0) snprintf(buf, sizeof buf, "%s  %d%%", st.ssid, st.strength);
+    else snprintf(buf, sizeof buf, "%s", st.connected ? st.ssid : "Not connected");
+    at(U.setv, &lv_font_montserrat_14, C_DIM, 0, -96, buf);
+    if (st.ip[0] && websetup_port() > 0 && U.wifi_pin >= 0) {
+        snprintf(buf, sizeof buf, "http://%s:%d/", st.ip, websetup_port());
+        qr = lv_qrcode_create(U.setv, 112, lv_color_hex(0x000000), lv_color_hex(0xffffff));
+        lv_qrcode_update(qr, buf, strlen(buf));
+        lv_obj_set_style_border_color(qr, lv_color_hex(0xffffff), 0);
+        lv_obj_set_style_border_width(qr, 5, 0);
+        lv_obj_align(qr, LV_ALIGN_CENTER, 0, -22);
+        at(U.setv, &lv_font_montserrat_14, C_DIM, 0, 48, buf);
+        snprintf(buf, sizeof buf, "PIN  %04d", U.wifi_pin);
+        at(U.setv, &lv_font_montserrat_28, C_LIGHT, 0, 78, buf);
+    } else {
+        at(U.setv, &lv_font_montserrat_14, C_DIM, 0, -20, "Setup page unavailable");
+    }
+    snprintf(buf, sizeof buf, "%s", websetup_message()[0] ? websetup_message() : "Scan, then enter the PIN");
+    at(U.setv, &lv_font_montserrat_14, C_DIM, 0, 108, buf);
+    U.wifi_drawn_ms = now_ms();
+}
+
+static void draw_about(void)
+{
+    net_status st;
+    char buf[64];
+    struct timespec ts;
+    long up;
+    net_get_status(&st);
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    up = ts.tv_sec;
+    lv_obj_clean(U.setv);
+    at(U.setv, &lv_font_montserrat_20, C_TEXT, 0, -100, "About");
+    snprintf(buf, sizeof buf, "nest-ha %s", NEST_HA_VERSION);
+    at(U.setv, &lv_font_montserrat_20, C_DIM, 0, -60, buf);
+    snprintf(buf, sizeof buf, "IP %s", st.ip[0] ? st.ip : "--");
+    at(U.setv, &lv_font_montserrat_20, C_DIM, 0, -28, buf);
+    snprintf(buf, sizeof buf, "Wi-Fi %s", st.connected ? st.ssid : "off");
+    at(U.setv, &lv_font_montserrat_20, C_DIM, 0, 4, buf);
+    snprintf(buf, sizeof buf, "Up %ldd %ldh %ldm", up / 86400, up / 3600 % 24, up / 60 % 60);
+    at(U.setv, &lv_font_montserrat_20, C_DIM, 0, 36, buf);
+    at(U.setv, &lv_font_montserrat_14, C_DIM, 0, 100, "Hold to go back");
+}
+
+static void draw_settings(void)
+{
+    if (U.mode == UI_WIFI) draw_wifi();
+    else if (U.mode == UI_ABOUT) draw_about();
+    else if (U.mode == UI_SETTINGS || U.mode == UI_SET_EDIT) draw_settings_list();
+    else draw_settings_cover();
+}
+
+static void wifi_open(int on)
+{
+    U.wifi_pin = websetup_enable(on);
+}
+
+/* Click on a settings row. */
+static void settings_click(void)
+{
+    settings *s = U.set;
+    switch (U.set_row) {
+    case R_WIFI:   wifi_open(1); U.mode = UI_WIFI; break;
+    case R_BRIGHT: U.mode = U.mode == UI_SET_EDIT ? UI_SETTINGS : UI_SET_EDIT; break;
+    case R_CLICK:  s->click = (s->click + 1) % 4; settings_changed(); break;
+    case R_CLOCK:  s->clock24 = !s->clock24; U.last_clock[0] = 0; settings_changed(); break;
+    case R_UNITS:  s->fahrenheit = !s->fahrenheit; settings_changed(); break;
+    case R_RING:   s->ring_step = s->ring_step <= 10 ? 14 : s->ring_step <= 16 ? 20 : 8; settings_changed(); break;
+    case R_OFF: {
+        static const int opts[] = { 60, 120, 300, 600, 24 * 3600 };
+        int i, n = (int)(sizeof opts / sizeof opts[0]);
+        for (i = 0; i < n && opts[i] <= s->off_s; i++) ;
+        s->off_s = opts[i % n];
+        if (s->dim_s > s->off_s) s->dim_s = s->off_s;
+        settings_changed();
+        break;
+    }
+    case R_ABOUT:  U.mode = UI_ABOUT; break;
+    case R_RESTART:
+        if (U.confirm_ms && now_ms() - U.confirm_ms < 4000) { U.action = UI_ACT_REBOOT; U.confirm_ms = 0; }
+        else U.confirm_ms = now_ms();
+        break;
+    default: break;
+    }
+}
+
+static void settings_input(const input_event *ev)
+{
+    switch (U.mode) {
+    case UI_SETTINGS:
+        if (ev->type == EV_ROTATE) {
+            U.set_row += ev->value > 0 ? 1 : -1;
+            if (U.set_row < 0) U.set_row = 0;
+            if (U.set_row >= R_COUNT) U.set_row = R_COUNT - 1;
+            U.confirm_ms = 0;
+        } else if (ev->type == EV_CLICK) {
+            settings_click();
+        } else if (ev->type == EV_LONG_PRESS) {
+            U.mode = UI_BROWSE;
+        }
+        break;
+    case UI_SET_EDIT:   /* brightness */
+        if (ev->type == EV_ROTATE) {
+            U.set->brightness += ev->value * 10;
+            settings_clamp(U.set);
+            disp_backlight(U.set->brightness);
+        } else {
+            settings_changed();      /* click or long-press: save */
+            U.mode = UI_SETTINGS;
+        }
+        break;
+    case UI_WIFI:
+    case UI_ABOUT:
+        if (ev->type == EV_LONG_PRESS || (U.mode == UI_ABOUT && ev->type == EV_CLICK)) {
+            if (U.mode == UI_WIFI) wifi_open(0);
+            U.mode = UI_SETTINGS;
+        }
+        break;
+    default:
+        break;
+    }
+    show(U.mode);
+}
+
+void ui_set_settings(settings *s, void (*changed)(const settings *s))
+{
+    U.set = s;
+    U.set_changed = changed;
+    if (s) {
+        U.fahrenheit = s->fahrenheit;
+        disp_backlight(s->brightness);
+    }
+}
+
+ui_action ui_take_action(void)
+{
+    ui_action a = U.action;
+    U.action = UI_ACT_NONE;
+    return a;
+}
+
 /* Show the view for the selected slot. */
 static void draw_slot(void)
 {
@@ -437,7 +695,9 @@ static void draw_slot(void)
     lv_obj_add_flag(U.ent, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(U.fcv, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(U.pgv, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(U.setv, LV_OBJ_FLAG_HIDDEN);
     if (s.i < 0) return;
+    if (s.k == SL_SETTINGS) { lv_obj_clear_flag(U.setv, LV_OBJ_FLAG_HIDDEN); draw_settings(); return; }
     if (s.k == SL_FORECAST) { lv_obj_clear_flag(U.fcv, LV_OBJ_FLAG_HIDDEN); draw_forecast(); }
     else if (s.k == SL_PAGE) { lv_obj_clear_flag(U.pgv, LV_OBJ_FLAG_HIDDEN); draw_page(s.i); }
     else { lv_obj_clear_flag(U.ent, LV_OBJ_FLAG_HIDDEN); draw_entity(); }
@@ -449,12 +709,15 @@ static void show(ui_mode m)
     if (m != UI_HOME && n == 0) m = UI_HOME;
     if (U.sel >= n) U.sel = n ? n - 1 : 0;
     if (m == UI_ADJUST && !cur_entity()) m = UI_BROWSE;
+    if (m >= UI_SETTINGS && slot_at(U.sel).k != SL_SETTINGS) m = UI_BROWSE;
+    if (U.mode == UI_WIFI && m != UI_WIFI) wifi_open(0);   /* leaving Wi-Fi closes the setup page */
     U.mode = m;
     if (m == UI_HOME) {
         lv_obj_clear_flag(U.home, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(U.ent, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(U.fcv, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(U.pgv, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(U.setv, LV_OBJ_FLAG_HIDDEN);
         draw_home();
     } else {
         lv_obj_add_flag(U.home, LV_OBJ_FLAG_HIDDEN);
@@ -520,6 +783,8 @@ void ui_on_input(const input_event *ev)
     if (!U.open || ev->type == EV_NONE) return;
     if (wake()) return; /* screen was off: this input only wakes it */
 
+    if (U.mode >= UI_SETTINGS) { settings_input(ev); return; }
+
     switch (U.mode) {
     case UI_HOME:
         if (ev->type == EV_ROTATE && n) { U.sel = ev->value > 0 ? 0 : n - 1; show(UI_BROWSE); }
@@ -530,6 +795,7 @@ void ui_on_input(const input_event *ev)
             U.sel = ((U.sel + (ev->value > 0 ? 1 : -1)) % n + n) % n;
             draw_slot();
         } else if (ev->type == EV_CLICK) {
+            if (slot_at(U.sel).k == SL_SETTINGS) { U.set_row = 0; show(UI_SETTINGS); break; }
             if (!(e = cur_entity())) break;      /* forecast / lists: nothing to toggle */
             if (ui_cmd_toggle(e, buf, sizeof buf) > 0) push_cmd(buf);
             if (ui_entity_has_level(e)) {
@@ -558,6 +824,8 @@ void ui_on_input(const input_event *ev)
             if (U.adj_dirty) send_level();
             show(UI_BROWSE);
         }
+        break;
+    default:            /* settings modes are handled above */
         break;
     }
 }
@@ -617,8 +885,10 @@ void ui_service(void)
         if (U.adj_dirty && now - U.adj_last_send_ms >= LEVEL_SEND_MS) send_level();
         if (idle > ADJUST_IDLE_MS) { if (U.adj_dirty) send_level(); show(UI_BROWSE); }
     }
-    if (U.mode != UI_HOME && idle > IDLE_HOME_MS) show(UI_HOME);
-    if (idle > IDLE_OFF_MS) disp_backlight(0);
+    if (U.mode == UI_WIFI && now - U.wifi_drawn_ms > 3000) draw_wifi();   /* status / message */
+    if (U.mode != UI_HOME && idle > (U.mode == UI_WIFI ? IDLE_WIFI_MS : IDLE_HOME_MS)) show(UI_HOME);
+    if (U.mode == UI_WIFI) { /* keep the screen lit while setting up Wi-Fi */ }
+    else if (idle > IDLE_OFF_MS) disp_backlight(0);
     else if (idle > IDLE_DIM_MS && disp_backlight_pct() > BL_DIM) disp_backlight(BL_DIM);
 
     draw_clock();
@@ -629,11 +899,14 @@ void ui_force(ui_mode mode, int sel)
 {
     const ui_entity *e;
     U.sel = sel;
+    if (mode == UI_WIFI) wifi_open(1);
     if (mode == UI_ADJUST && (e = cur_entity()))
         U.adj_level = e->level >= 0 ? e->level : 50;
     show(mode);
     lv_refr_now(NULL);
 }
+
+void ui_force_setting_row(int row) { U.set_row = row; show(U.mode); lv_refr_now(NULL); }
 
 int ui_screenshot(const char *png_path)
 {

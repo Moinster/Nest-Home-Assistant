@@ -2,12 +2,17 @@
  * the screen state machine and the commands it sends to HA. make test */
 #include "../src/ui.h"
 #include "../src/ui_model.h"
+#include "../src/settings.h"
+#include "../src/net.h"
 
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
 
 int g_verbose = 0;
+static int g_changed;
+static settings g_last;
+static void on_changed(const settings *s) { g_changed++; g_last = *s; }
 static int g_fail, g_pass;
 #define CHECK(cond, ...) do { \
     if (cond) g_pass++; \
@@ -127,6 +132,43 @@ int main(void)
     in(EV_LONG_PRESS, 0);
     in(EV_ROTATE, -1);
     CHECK(ui_get_sel() == 4, "counter-clockwise from home -> last device (sel %d)", ui_get_sel());
+
+    /* Settings: last stop on the ring; click opens the list, rows change values. */
+    {
+        static settings s;
+        settings_defaults(&s);
+        net_init("sim");
+        ui_set_settings(&s, on_changed);
+        in(EV_LONG_PRESS, 0);
+        in(EV_LONG_PRESS, 0);                    /* home */
+        in(EV_ROTATE, -1);                       /* counter-clockwise: the last stop */
+        CHECK(ui_get_mode() == UI_BROWSE && ui_get_sel() == 5, "settings is the last stop (sel %d)", ui_get_sel());
+        in(EV_CLICK, 0);
+        CHECK(ui_get_mode() == UI_SETTINGS, "click opens the settings list");
+        in(EV_ROTATE, 1);
+        in(EV_ROTATE, 1);                        /* row 2: ring click */
+        in(EV_CLICK, 0);
+        CHECK(g_changed == 1 && g_last.click == 2 && s.click == 2, "ring click: classic -> soft, saved");
+        in(EV_ROTATE, 1);                        /* row 3: units */
+        in(EV_CLICK, 0);
+        CHECK(g_changed == 2 && !g_last.fahrenheit, "units switched to C");
+        in(EV_ROTATE, -1);
+        in(EV_ROTATE, -1);                       /* row 1: brightness */
+        in(EV_CLICK, 0);
+        CHECK(ui_get_mode() == UI_SET_EDIT, "brightness edit mode");
+        in(EV_ROTATE, -3);
+        in(EV_CLICK, 0);
+        CHECK(ui_get_mode() == UI_SETTINGS && g_last.brightness == 70, "brightness 70 saved (%d)", g_last.brightness);
+        in(EV_ROTATE, -5);                       /* clamps at row 0: Wi-Fi */
+        in(EV_CLICK, 0);
+        CHECK(ui_get_mode() == UI_WIFI, "Wi-Fi page");
+        in(EV_LONG_PRESS, 0);
+        CHECK(ui_get_mode() == UI_SETTINGS, "hold: back to the list");
+        in(EV_LONG_PRESS, 0);
+        CHECK(ui_get_mode() == UI_BROWSE, "hold: back to browsing");
+        CHECK(ui_take_action() == UI_ACT_NONE, "no action requested");
+        CHECK(*cmd() == 0, "settings send nothing to HA");
+    }
 
     ui_close();
     printf("%d passed, %d failed\n", g_pass, g_fail);

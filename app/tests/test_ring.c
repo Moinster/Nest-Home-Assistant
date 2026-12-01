@@ -15,6 +15,7 @@ int g_verbose = 0;
 extern backend backend_nest;
 void backend_nest_config(const char *backplate_dev, int force);
 void backend_nest_ring_counts(int counts);
+void backend_nest_ring_reverse(int reverse);
 
 static int g_fail, g_pass;
 #define CHECK(cond, ...) do { \
@@ -61,6 +62,7 @@ int main(void)
         if (rfd < 0 || wfd < 0) { perror("open fifo"); return 2; }
         backend_nest_config(NULL, 0);
         backend_nest_ring_counts(8);
+        backend_nest_ring_reverse(1);       /* raw sensor direction for the arithmetic below */
         backend_nest.open(&backend_nest, path);
         close(rfd);
     }
@@ -80,6 +82,14 @@ int main(void)
     CHECK(drain() == 0, "partial step forgotten after 0.4 s");
     rel(3, 6);                          /* bigger raw deltas */
     CHECK(drain() == 2, "18+5 counts in 3s: two steps");
+
+    /* Default direction: the sensor's counts are negated so clockwise moves forward. */
+    usleep(450 * 1000);
+    backend_nest_ring_reverse(0);
+    rel(1, 8);
+    CHECK(drain() == -1, "default: raw +8 -> one step back");
+    rel(-1, 16);
+    CHECK(drain() == 2, "default: raw -16 -> two steps forward");
 
     backend_nest.close(&backend_nest);
     close(wfd);
