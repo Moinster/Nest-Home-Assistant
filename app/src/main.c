@@ -32,7 +32,8 @@ extern backend backend_sim;
 extern backend backend_nest;
 void backend_nest_config(const char *backplate_dev, int force);
 void backend_nest_ring_counts(int counts);
-void backend_nest_click(int on);
+void backend_nest_click(int style);
+void backend_nest_ring_reverse(int reverse);
 
 backend *backend_get(const char *name)
 {
@@ -90,8 +91,9 @@ static void usage(void)
             "  --backplate-force    open the backplate even if nlclient is running\n"
             "  --display D          screen: none (default), fb[:/dev/fb0] (Nest), sim (headless)\n"
             "  --units F|C          temperature units on screen (default F)\n"
-            "  --ring-step N        raw ring counts per step (nest; default 8, higher = slower)\n"
-            "  --click on|off       tick from the beeper on each ring step (nest; default on)\n"
+            "  --ring-step N        raw ring counts per step (nest; default 14, higher = slower)\n"
+            "  --ring-reverse 0|1   1 = use the sensor's own direction (default 0: clockwise = forward)\n"
+            "  --click S            ring click: soft (default), sharp, beep or off\n"
             "  --config PATH        settings file (default /media/data/nest-ha.conf on the Nest,\n"
             "                       ./nest-ha.conf otherwise); --units/--ring-step/--click override it\n"
             "  --setup-port N       Wi-Fi setup page port (default 8081, 0 = off)\n"
@@ -329,7 +331,8 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--display")) display = v;
         else if (!strcmp(a, "--units")) opt_units = (v[0] == 'F' || v[0] == 'f');
         else if (!strcmp(a, "--ring-step")) opt_ring = atoi(v);
-        else if (!strcmp(a, "--click")) opt_click = strcmp(v, "off") != 0;
+        else if (!strcmp(a, "--click")) opt_click = !strcmp(v, "off") ? 0 : !strcmp(v, "sharp") ? 2 : !strcmp(v, "beep") ? 3 : 1;
+        else if (!strcmp(a, "--ring-reverse")) backend_nest_ring_reverse(atoi(v));
         else if (!strcmp(a, "--config")) g_set_path = v;
         else if (!strcmp(a, "--setup-port")) setup_port = atoi(v);
         else if (!strcmp(a, "--screenshots")) shots = v;

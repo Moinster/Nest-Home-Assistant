@@ -148,7 +148,7 @@ int main(void)
         in(EV_ROTATE, 1);
         in(EV_ROTATE, 1);                        /* row 2: ring click */
         in(EV_CLICK, 0);
-        CHECK(g_changed == 1 && !g_last.click && !s.click, "ring click toggled off and saved");
+        CHECK(g_changed == 1 && g_last.click == 2 && s.click == 2, "ring click: soft -> sharp, saved");
         in(EV_ROTATE, 1);                        /* row 3: units */
         in(EV_CLICK, 0);
         CHECK(g_changed == 2 && !g_last.fahrenheit, "units switched to C");

@@ -41,7 +41,7 @@ static struct {
     long adj_last_send_ms;
     char cmdq[CMDQ][192];
     int cq_head, cq_n;
-    char last_clock[8];
+    char last_clock[12];
     /* widgets */
     lv_obj_t *home, *clock, *temp, *temp_unit, *hum, *hint, *temp_arc, *wx_layer, *outside, *hilo;
     char wx_drawn[32];        /* condition + night the backdrop was drawn for */
@@ -295,11 +295,15 @@ static void draw_home(void)
 
 static void draw_clock(void)
 {
-    char buf[8];
+    char buf[12];
     time_t t = time(NULL);
     struct tm tm;
     localtime_r(&t, &tm);
-    snprintf(buf, sizeof buf, "%d:%02d", tm.tm_hour, tm.tm_min);
+    if (U.set && !U.set->clock24)
+        snprintf(buf, sizeof buf, "%d:%02d %s", tm.tm_hour % 12 ? tm.tm_hour % 12 : 12, tm.tm_min,
+                 tm.tm_hour < 12 ? "AM" : "PM");
+    else
+        snprintf(buf, sizeof buf, "%d:%02d", tm.tm_hour, tm.tm_min);
     if (strcmp(buf, U.last_clock)) {
         strcpy(U.last_clock, buf);
         lv_label_set_text(U.clock, buf);
@@ -449,9 +453,9 @@ static void draw_page(int idx)
 
 /* ---- settings ---- */
 
-enum { R_WIFI = 0, R_BRIGHT, R_CLICK, R_UNITS, R_RING, R_OFF, R_ABOUT, R_RESTART, R_COUNT };
+enum { R_WIFI = 0, R_BRIGHT, R_CLICK, R_UNITS, R_CLOCK, R_RING, R_OFF, R_ABOUT, R_RESTART, R_COUNT };
 static const char *const ROW_NAMES[R_COUNT] = {
-    "Wi-Fi", "Brightness", "Ring click", "Units", "Ring speed", "Screen off", "About", "Restart"
+    "Wi-Fi", "Brightness", "Ring click", "Units", "Clock", "Ring speed", "Screen off", "About", "Restart"
 };
 
 static void row_value(int r, char *buf, size_t cap)
@@ -466,9 +470,14 @@ static void row_value(int r, char *buf, size_t cap)
         break;
     }
     case R_BRIGHT: snprintf(buf, cap, "%d%%", s->brightness); break;
-    case R_CLICK:  snprintf(buf, cap, "%s", s->click ? "On" : "Off"); break;
+    case R_CLICK: {
+        static const char *const st[4] = { "Off", "Soft", "Sharp", "Beep" };
+        snprintf(buf, cap, "%s", st[s->click & 3]);
+        break;
+    }
+    case R_CLOCK:  snprintf(buf, cap, "%s", s->clock24 ? "24 h" : "12 h"); break;
     case R_UNITS:  snprintf(buf, cap, "%s", s->fahrenheit ? "\xc2\xb0" "F" : "\xc2\xb0" "C"); break;
-    case R_RING:   snprintf(buf, cap, "%s", s->ring_step <= 5 ? "Fast" : s->ring_step >= 11 ? "Slow" : "Normal"); break;
+    case R_RING:   snprintf(buf, cap, "%s", s->ring_step <= 10 ? "Fast" : s->ring_step >= 18 ? "Slow" : "Normal"); break;
     case R_OFF:
         if (s->off_s >= 24 * 3600) snprintf(buf, cap, "Never");
         else snprintf(buf, cap, "%d min", s->off_s / 60);
@@ -602,9 +611,10 @@ static void settings_click(void)
     switch (U.set_row) {
     case R_WIFI:   wifi_open(1); U.mode = UI_WIFI; break;
     case R_BRIGHT: U.mode = U.mode == UI_SET_EDIT ? UI_SETTINGS : UI_SET_EDIT; break;
-    case R_CLICK:  s->click = !s->click; settings_changed(); break;
+    case R_CLICK:  s->click = (s->click + 1) % 4; settings_changed(); break;
+    case R_CLOCK:  s->clock24 = !s->clock24; U.last_clock[0] = 0; settings_changed(); break;
     case R_UNITS:  s->fahrenheit = !s->fahrenheit; settings_changed(); break;
-    case R_RING:   s->ring_step = s->ring_step <= 5 ? 8 : s->ring_step <= 9 ? 12 : 4; settings_changed(); break;
+    case R_RING:   s->ring_step = s->ring_step <= 10 ? 14 : s->ring_step <= 16 ? 20 : 8; settings_changed(); break;
     case R_OFF: {
         static const int opts[] = { 60, 120, 300, 600, 24 * 3600 };
         int i, n = (int)(sizeof opts / sizeof opts[0]);

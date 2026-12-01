@@ -65,12 +65,15 @@ container's UTC time.)
   click to open the list, turn to pick a row, click to change, hold to go back.
   - **Wi-Fi:** shows the network, signal and IP, plus a QR code for the setup page and a
     4-digit PIN (see below).
-  - **Brightness** (turn to set, 10-100 %), **Ring click** on/off, **Units** °F/°C,
-    **Ring speed** fast/normal/slow, **Screen off** after 1/2/5/10 min or never.
+  - **Brightness** (turn to set, 10-100 %), **Ring click** off/soft/sharp/beep,
+    **Units** °F/°C, **Clock** 12 h (5:38 PM) / 24 h, **Ring speed** fast/normal/slow
+    (8/14/20 sensor counts per step), **Screen off** after 1/2/5/10 min or never.
   - **About:** app version, IP, Wi-Fi network, uptime.
   - **Restart:** click twice within 4 s to reboot the Nest.
   - Saved to `/media/data/nest-ha.conf` (survives reboots; `--config` to change).
     `--units`, `--ring-step` and `--click` on the command line override the file.
+  - Clockwise moves forward (the ring sensor counts the other way, so the driver negates
+    it; `--ring-reverse 1` restores the raw direction).
 - **Browse:** one entity per screen. **Turn** the ring to step through the entities
   (wraps around). **Click** toggles a light/switch/fan, plays or pauses a media player,
   or runs a scene/script. **Long-press** goes back home.

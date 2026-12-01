@@ -28,18 +28,18 @@ static void test_settings_file(void)
     close(fd);
 
     settings_defaults(&a);
-    CHECK(a.brightness == 100 && a.click && a.fahrenheit && a.ring_step == 8, "defaults");
-    a.brightness = 40; a.click = 0; a.fahrenheit = 0; a.ring_step = 12; a.off_s = 300;
+    CHECK(a.brightness == 100 && a.click == 1 && a.fahrenheit && a.ring_step == 14 && !a.clock24, "defaults");
+    a.brightness = 40; a.click = 0; a.fahrenheit = 0; a.ring_step = 12; a.off_s = 300; a.clock24 = 1;
     CHECK(settings_save(&a, path) == 0, "save");
     settings_defaults(&b);
     CHECK(settings_load(&b, path) == 0 && b.brightness == 40 && !b.click && !b.fahrenheit &&
-          b.ring_step == 12 && b.off_s == 300, "round trip");
+          b.ring_step == 12 && b.off_s == 300 && b.clock24, "round trip");
 
     f = fopen(path, "w");
-    fprintf(f, "brightness=5\nring_step=999\nbogus line\nclick = 1\nunknown=3\n");
+    fprintf(f, "brightness=5\nring_step=999\nbogus line\nclick = 9\nunknown=3\n");
     fclose(f);
     settings_defaults(&b);
-    CHECK(settings_load(&b, path) == 0 && b.brightness == 10 && b.ring_step == 32 && b.click, "clamped, junk ignored");
+    CHECK(settings_load(&b, path) == 0 && b.brightness == 10 && b.ring_step == 32 && b.click == 3, "clamped, junk ignored");
     unlink(path);
     settings_defaults(&b);
     CHECK(settings_load(&b, "/nonexistent/x.conf") == -1 && b.brightness == 100, "missing file keeps defaults");
