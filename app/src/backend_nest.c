@@ -30,6 +30,10 @@
 #include <unistd.h>
 
 #define LONG_PRESS_MS      800
+#define BEEPER_DEV         "/dev/input/event0" /* pwm-beeper, EV_SND/SND_TONE */
+#define TICK_HZ            2500
+#define TICK_MS            6
+#define RING_IDLE_RESET_MS 400   /* forget a partial ring step after this much stillness */
 #define MAX_INPUTS         4
 #define DEFAULT_INPUTS     "/dev/input/event1,/dev/input/event2"
 
@@ -45,6 +49,10 @@ typedef struct {
     int input_fd[MAX_INPUTS];
     int n_inputs;
     int btn_down;
+    int ring_acc;            /* raw ring counts not yet turned into a step */
+    int beep_fd;             /* pwm-beeper, -1 if unavailable */
+    long beep_until_ms;
+    long ring_last_ms;
     long btn_down_ms;
 
     /* backplate link */
@@ -60,6 +68,16 @@ typedef struct {
 
 static nest_priv g_nest;
 static const char *g_cfg_bp_dev;
+/* Raw optical-ring counts per UI step. The ring sensor (avago-adbs-a330) reports many
+ * small counts for a slight touch; 1:1 made the UI far too jumpy (2026-12-01 test). */
+static int g_ring_counts = 8;
+
+void backend_nest_ring_counts(int counts) { if (counts > 0) g_ring_counts = counts; }
+
+/* Short tick from the beeper on every ring step, like the Nest's own UI. */
+static int g_click = 1;
+
+void backend_nest_click(int on) { g_click = on; }
 static int g_cfg_bp_force;
 
 /* Called from main() before open(). */
@@ -242,6 +260,34 @@ static void bp_start(nest_priv *p)
     bp_reset(p);
 }
 
+/* ---- beeper ---------------------------------------------------------- */
+
+static void tone(nest_priv *p, int hz)
+{
+    struct input_event e;
+    if (p->beep_fd < 0) return;
+    memset(&e, 0, sizeof e);
+    e.type = EV_SND;
+    e.code = SND_TONE;
+    e.value = hz;
+    if (write(p->beep_fd, &e, sizeof e) != (ssize_t)sizeof e) { /* best effort */ }
+}
+
+static void tick(nest_priv *p)
+{
+    if (!g_click || p->beep_fd < 0) return;
+    tone(p, TICK_HZ);
+    p->beep_until_ms = now_ms() + TICK_MS;
+}
+
+static void beeper_service(nest_priv *p)
+{
+    if (p->beep_until_ms && now_ms() >= p->beep_until_ms) {
+        tone(p, 0);
+        p->beep_until_ms = 0;
+    }
+}
+
 /* ---- inputs ---------------------------------------------------------- */
 
 static void open_inputs(nest_priv *p, const char *list)
@@ -266,6 +312,8 @@ static int nest_open(backend *b, const char *arg)
     memset(&g_nest, 0, sizeof g_nest);
     bp_state_init(&g_nest.st);
     open_inputs(&g_nest, arg && *arg ? arg : DEFAULT_INPUTS);
+    g_nest.beep_fd = open(BEEPER_DEV, O_WRONLY | O_NONBLOCK);
+    if (g_nest.beep_fd < 0) LOGI("nest: no beeper at %s; ring click off", BEEPER_DEV);
     g_nest.bp_dev = g_cfg_bp_dev;
     g_nest.bp_force = g_cfg_bp_force;
     bp_start(&g_nest);
@@ -300,16 +348,28 @@ static int nest_next_event(backend *b, input_event *ev)
     struct input_event ie;
     int i;
 
-    bp_service(p); /* main loop calls us every ~50 ms */
+    bp_service(p); /* main loop calls us every ~10-50 ms */
+    beeper_service(p);
 
     ev->type = EV_NONE;
     ev->value = 0;
     for (i = 0; i < p->n_inputs; i++) {
         while (read(p->input_fd[i], &ie, sizeof ie) == (ssize_t)sizeof ie) {
             if (ie.type == EV_REL && ie.value != 0) {
-                ev->type = EV_ROTATE;
-                ev->value = ie.value;
-                return 0;
+                long now = now_ms();
+                int steps;
+                if (now - p->ring_last_ms > RING_IDLE_RESET_MS) p->ring_acc = 0;
+                p->ring_last_ms = now;
+                p->ring_acc += ie.value;
+                steps = p->ring_acc / g_ring_counts;  /* truncates toward zero, both directions */
+                if (steps) {
+                    p->ring_acc -= steps * g_ring_counts;
+                    tick(p);
+                    ev->type = EV_ROTATE;
+                    ev->value = steps;
+                    return 0;
+                }
+                continue;
             }
             if (ie.type == EV_KEY) {
                 if (ie.value == 1) {
@@ -333,6 +393,7 @@ static void nest_close(backend *b)
     if (!p) return;
     for (i = 0; i < p->n_inputs; i++) close(p->input_fd[i]);
     if (p->bp_fd >= 0) close(p->bp_fd);
+    if (p->beep_fd >= 0) { tone(p, 0); close(p->beep_fd); }  /* never leave a tone on */
 }
 
 static int nest_user_near(backend *b)

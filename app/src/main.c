@@ -28,6 +28,8 @@ static volatile sig_atomic_t g_stop = 0;
 extern backend backend_sim;
 extern backend backend_nest;
 void backend_nest_config(const char *backplate_dev, int force);
+void backend_nest_ring_counts(int counts);
+void backend_nest_click(int on);
 
 backend *backend_get(const char *name)
 {
@@ -85,6 +87,8 @@ static void usage(void)
             "  --backplate-force    open the backplate even if nlclient is running\n"
             "  --display D          screen: none (default), fb[:/dev/fb0] (Nest), sim (headless)\n"
             "  --units F|C          temperature units on screen (default F)\n"
+            "  --ring-step N        raw ring counts per step (nest; default 8, higher = slower)\n"
+            "  --click on|off       tick from the beeper on each ring step (nest; default on)\n"
             "  --screenshots DIR    render each screen with sample data to DIR/*.png and exit\n"
             "  --host H --port P    MQTT broker (env NEST_HA_HOST/PORT)\n"
             "  --user U --pass P    MQTT credentials (env NEST_HA_USER/PASS)\n"
@@ -283,6 +287,8 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--interval")) interval = atoi(v);
         else if (!strcmp(a, "--display")) display = v;
         else if (!strcmp(a, "--units")) fahrenheit = (v[0] == 'F' || v[0] == 'f');
+        else if (!strcmp(a, "--ring-step")) backend_nest_ring_counts(atoi(v));
+        else if (!strcmp(a, "--click")) backend_nest_click(strcmp(v, "off") != 0);
         else if (!strcmp(a, "--screenshots")) shots = v;
         else { usage(); return 2; }
         i++;
