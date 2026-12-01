@@ -14,7 +14,7 @@ fi
 # So copy the sources into the container's own filesystem, build there, copy back.
 MSYS_NO_PATHCONV=1 docker run --rm -v "$ROOT/app:/work" "$IMAGE" bash -c '
   set -e
-  mkdir -p /tmp/app && cp -r /work/src /work/Makefile /tmp/app/
+  mkdir -p /tmp/app && cp -r /work/src /work/third_party /work/Makefile /tmp/app/
   cd /tmp/app
   make CROSS=arm-none-linux-gnueabi- BUILD=build-arm '"$*"'
   mkdir -p /work/build-arm && cp build-arm/nest-ha /work/build-arm/

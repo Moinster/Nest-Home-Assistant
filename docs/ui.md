@@ -1,0 +1,94 @@
+# Screen UI (step 4d)
+
+The nest-ha app draws its own UI on the Nest's round 320×320 screen with
+[LVGL](https://lvgl.io) v8.3.11 (vendored in `app/third_party/lvgl`, MIT). The ring and
+click drive it, and it shows and controls Home Assistant entities over MQTT.
+
+Status 2026-12-01: built and tested **on the PC only** (headless simulator, screenshots
+below, 141 automated checks). Not run on the Nest yet.
+
+## Screens
+
+| Home | Light | Brightness | Media | Volume |
+|---|---|---|---|---|
+| ![](screenshots/ui/02-home.png) | ![](screenshots/ui/03-light-on.png) | ![](screenshots/ui/05-light-adjust.png) | ![](screenshots/ui/06-media.png) | ![](screenshots/ui/07-media-volume.png) |
+
+| Light off | Switch | Scene | Home, no entities yet |
+|---|---|---|---|
+| ![](screenshots/ui/04-light-off.png) | ![](screenshots/ui/08-switch.png) | ![](screenshots/ui/09-scene.png) | ![](screenshots/ui/01-home-no-entities.png) |
+
+(Grey corners = outside the round panel. Screenshots use sample data; the clock shows the
+container's UTC time.)
+
+- **Home:** clock, room temperature (°F by default, `--units C`), and humidity from the
+  backplate. The orange ring shows the temperature on a 50–90 °F scale.
+- **Browse:** one entity per screen. **Turn** the ring to step through the entities
+  (wraps around). **Click** toggles a light/switch/fan, plays or pauses a media player,
+  or runs a scene/script. **Long-press** goes back home.
+- **Adjust:** clicking a light or media player also opens adjust mode (thick ring, big
+  %). **Turn** to set brightness or volume in 5 % steps; commands are throttled to 4 per
+  second and the final value is always sent. Click toggles again; long-press or 6 s idle
+  goes back to browse.
+- **Idle:** after 30 s with no input the screen returns home and dims to 20 %. After 2 min
+  the backlight turns off. Proximity (the backplate's near-PIR) or the ring wakes it. A
+  ring turn or click while the screen is off only wakes it, so nothing is toggled blind.
+- The ring and click are still published to HA as the `Ring` event entity, so HA
+  automations can use them too.
+
+## MQTT topics
+
+`<base>` = `nest_ha/<node-id>` (default `nest_ha/nest_ha`).
+
+| Topic | Direction | Payload |
+|---|---|---|
+| `<base>/ui/entities` | HA → Nest, retained | `[{"id":"light.kitchen","name":"Kitchen"}, ...]` in display order. Optional `"type"`; otherwise taken from the domain. Max 16 entities. |
+| `<base>/ui/state/<entity_id>` | HA → Nest, retained | `{"state":"on","level":60}`. `level` is 0–100 (brightness % / volume %) or null. A bare `on`/`off` also works. |
+| `<base>/ui/cmd` | Nest → HA | `{"entity_id":"light.kitchen","action":"toggle"}`, `{"entity_id":"light.kitchen","action":"set_level","level":60}`, `{"entity_id":"scene.movie","action":"activate"}` |
+
+Supported domains: `light` (toggle, brightness), `switch`/`fan`/`input_boolean` (toggle),
+`media_player` (play/pause, volume), `scene`/`script` (activate).
+
+## Home Assistant side: blueprint
+
+[`ha/blueprints/nest_ha_screen.yaml`](../ha/blueprints/nest_ha_screen.yaml) is an
+automation blueprint that does all three jobs:
+
+1. On HA start, and whenever the Nest connects (its retained `status` = `online`),
+   publish the entity list and every state.
+2. On any state or attribute change of those entities, publish that entity's state.
+3. Carry out commands from `<base>/ui/cmd`. **Only entities picked in the blueprint are
+   accepted**, so anything else that can publish to the broker can't reach other devices.
+
+To use it (not done yet, nothing has been created in HA):
+
+1. **Settings → Automations & scenes → Blueprints → Import blueprint**, and paste the
+   GitHub URL of the file (it has `source_url`, so it can be re-imported after updates).
+2. **Create automation** from it, then pick the entities in the order you want them on the
+   ring, and keep node id `nest_ha` unless the app runs with another `--node-id`.
+
+## Running it
+
+```sh
+# On the PC (inside the toolchain container): tests + screenshots
+scripts/test.sh                      # screenshots land in app/build/screenshots/
+
+# On the Nest (later; needs nlclient stopped, see docs/backplate-protocol.md)
+nest-ha --backend nest --backplate /dev/ttyO2 --display fb --units F
+```
+
+`--display fb` takes over `/dev/fb0` (pans to page 0) and the LM3530 backlight
+(`/sys/class/backlight/3-0036`). It must not run while nlclient is drawing.
+
+## Code
+
+| File | What |
+|---|---|
+| `app/src/ui.c` | LVGL screens, state machine, idle/backlight, command queue |
+| `app/src/disp.c` | `/dev/fb0` driver, headless sim, backlight, PNG screenshots (no zlib) |
+| `app/src/ui_model.c` | Entity list/state from MQTT, command JSON (no LVGL; unit-tested) |
+| `app/src/json.c` | Tiny JSON reader for those messages |
+| `app/src/lv_conf.h` | LVGL config: 32-bit colour, 192 KB pool, Montserrat 14/20/28/48, dark theme |
+| `app/tests/test_ui_model.c`, `test_ui_flow.c` | JSON/model tests; scripted ring/click run through the real UI |
+
+Known limits / next: illuminance isn't shown (raw ALS counts, no lux calibration yet);
+entity names are ASCII-only with the built-in fonts; the arc doesn't animate.

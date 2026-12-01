@@ -63,4 +63,4 @@ static int sim_next_event(backend *b, input_event *ev)
 
 static void sim_close(backend *b) { (void)b; }
 
-backend backend_sim = { "sim", sim_open, sim_poll, sim_next_event, sim_close, NULL };
+backend backend_sim = { "sim", sim_open, sim_poll, sim_next_event, sim_close, NULL, NULL };

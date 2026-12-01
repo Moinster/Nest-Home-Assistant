@@ -1,0 +1,110 @@
+/* Drives the real UI (LVGL, headless "sim" display) with ring/click events and checks
+ * the screen state machine and the commands it sends to HA. make test */
+#include "../src/ui.h"
+#include "../src/ui_model.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+int g_verbose = 0;
+static int g_fail, g_pass;
+#define CHECK(cond, ...) do { \
+    if (cond) g_pass++; \
+    else { g_fail++; fprintf(stderr, "FAIL %s:%d: ", __FILE__, __LINE__); \
+           fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } } while (0)
+
+static void in(input_event_type t, int v)
+{
+    input_event ev;
+    ev.type = t;
+    ev.value = v;
+    ui_on_input(&ev);
+    ui_service();
+}
+
+/* Pop one command; "" if none. */
+static const char *cmd(void)
+{
+    static char buf[256];
+    if (ui_pop_cmd(buf, sizeof buf) <= 0) buf[0] = 0;
+    return buf;
+}
+
+int main(void)
+{
+    static ui_model m;
+    const char *cfg = "[{\"id\":\"light.kitchen\",\"name\":\"Kitchen\"},"
+                      "{\"id\":\"switch.fan\",\"name\":\"Fan\"},"
+                      "{\"id\":\"scene.movie\",\"name\":\"Movie\"}]";
+    sensor_state s;
+
+    CHECK(ui_open("sim", 1) == 0, "ui_open");
+    ui_model_init(&m);
+    ui_set_model(&m);
+    s.temperature_c = 21.0; s.humidity_pct = 40; s.illuminance_lx = NAN; s.occupancy = 0;
+    ui_set_sensors(&s);
+    ui_service();
+
+    /* No entities: turning stays on HOME. */
+    in(EV_ROTATE, 1);
+    CHECK(ui_get_mode() == UI_HOME, "no entities -> stay home");
+
+    ui_model_set_config(&m, cfg, strlen(cfg));
+    ui_model_set_state(&m, "light.kitchen", "{\"state\":\"off\",\"level\":0}", 29);
+    ui_service();
+
+    /* Turn clockwise: first entity. Counter-clockwise from home would pick the last. */
+    in(EV_ROTATE, 1);
+    CHECK(ui_get_mode() == UI_BROWSE && ui_get_sel() == 0, "home -> browse #0");
+    in(EV_ROTATE, 1);
+    in(EV_ROTATE, 1);
+    CHECK(ui_get_sel() == 2, "browse forward to #2");
+    in(EV_ROTATE, 1);
+    CHECK(ui_get_sel() == 0, "wraps to #0");
+    in(EV_ROTATE, -1);
+    CHECK(ui_get_sel() == 2, "wraps backwards to #2");
+
+    /* Scene: click activates, stays in browse. */
+    in(EV_CLICK, 0);
+    CHECK(!strcmp(cmd(), "{\"entity_id\":\"scene.movie\",\"action\":\"activate\"}"), "scene activate");
+    CHECK(ui_get_mode() == UI_BROWSE, "scene stays in browse");
+
+    /* Switch: click toggles, no adjust mode. */
+    in(EV_ROTATE, -1);
+    in(EV_CLICK, 0);
+    CHECK(!strcmp(cmd(), "{\"entity_id\":\"switch.fan\",\"action\":\"toggle\"}"), "switch toggle");
+    CHECK(ui_get_mode() == UI_BROWSE, "switch stays in browse");
+
+    /* Light (off): click toggles on and enters ADJUST at 100 %; turning sets brightness. */
+    in(EV_ROTATE, -1);
+    in(EV_CLICK, 0);
+    CHECK(!strcmp(cmd(), "{\"entity_id\":\"light.kitchen\",\"action\":\"toggle\"}"), "light toggle");
+    CHECK(ui_get_mode() == UI_ADJUST, "light -> adjust");
+    in(EV_ROTATE, -2);
+    in(EV_ROTATE, -2);
+    /* Throttled to one command per 250 ms: long-press flushes the final level. */
+    in(EV_LONG_PRESS, 0);
+    {
+        const char *c = cmd(), *last = c;
+        char keep[256];
+        snprintf(keep, sizeof keep, "%s", c);
+        while (*(c = cmd())) last = c, snprintf(keep, sizeof keep, "%s", last);
+        CHECK(!strcmp(keep, "{\"entity_id\":\"light.kitchen\",\"action\":\"set_level\",\"level\":80}"),
+              "final level 80 (got %s)", keep);
+    }
+    CHECK(ui_get_mode() == UI_BROWSE, "long-press: adjust -> browse");
+    in(EV_LONG_PRESS, 0);
+    CHECK(ui_get_mode() == UI_HOME, "long-press: browse -> home");
+
+    /* Entities removed while browsing -> back home. */
+    in(EV_ROTATE, 1);
+    ui_model_set_config(&m, "[]", 2);
+    ui_service();
+    CHECK(ui_get_mode() == UI_HOME, "entity list emptied -> home");
+    CHECK(*cmd() == 0, "no stray commands");
+
+    ui_close();
+    printf("%d passed, %d failed\n", g_pass, g_fail);
+    return g_fail ? 1 : 0;
+}

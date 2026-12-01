@@ -1,0 +1,55 @@
+/* HA entities shown on the Nest's screen, and the commands the ring sends back.
+ * No LVGL here, so it is unit-tested on the PC (tests/test_ui_model.c).
+ *
+ * MQTT topics (base = nest_ha/<node_id>), see docs/ui.md:
+ *   <base>/ui/entities          HA -> Nest, retained: [{"id":"light.kitchen","name":"Kitchen"}, ...]
+ *                               optional "type"; default from the id's domain
+ *   <base>/ui/state/<entity_id> HA -> Nest: {"state":"on","level":60}   level 0..100, optional
+ *   <base>/ui/cmd               Nest -> HA: {"entity_id":"light.kitchen","action":"toggle"}
+ *                                           {"entity_id":"light.kitchen","action":"set_level","level":60}
+ */
+#ifndef NEST_HA_UI_MODEL_H
+#define NEST_HA_UI_MODEL_H
+
+#include <stddef.h>
+
+#define UI_MAX_ENTITIES 16
+
+typedef enum {
+    ENT_LIGHT = 0,  /* toggle + brightness */
+    ENT_SWITCH,     /* toggle (switch, fan, input_boolean) */
+    ENT_MEDIA,      /* toggle (play/pause) + volume */
+    ENT_SCENE,      /* activate (scene, script) */
+    ENT_OTHER       /* display only */
+} ent_type;
+
+typedef struct {
+    char id[64];
+    char name[32];
+    ent_type type;
+    int known;      /* a state has been received */
+    int on;         /* 1 on/playing, 0 off */
+    int level;      /* 0..100, -1 if none */
+    char state[16]; /* raw HA state, e.g. "on", "playing", "unavailable" */
+} ui_entity;
+
+typedef struct {
+    ui_entity e[UI_MAX_ENTITIES];
+    int n;
+    unsigned version; /* bumped on every change, so the UI knows to redraw */
+} ui_model;
+
+void ui_model_init(ui_model *m);
+/* Replace the entity list from the entities JSON array. States of entities that are
+ * still listed are kept. Returns the number of entities, or -1 on a malformed message. */
+int ui_model_set_config(ui_model *m, const char *json, size_t len);
+/* Apply a state message for entity_id. Returns 0 if the entity is listed. */
+int ui_model_set_state(ui_model *m, const char *entity_id, const char *json, size_t len);
+/* Does the entity have an adjustable level (brightness / volume)? */
+int ui_entity_has_level(const ui_entity *e);
+/* Format commands; return length or -1. */
+int ui_cmd_toggle(const ui_entity *e, char *out, size_t cap);
+int ui_cmd_set_level(const ui_entity *e, int level, char *out, size_t cap);
+const char *ui_entity_state_text(const ui_entity *e, char *buf, size_t cap);
+
+#endif

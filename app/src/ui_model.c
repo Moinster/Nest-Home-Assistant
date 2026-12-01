@@ -1,0 +1,140 @@
+/* HA entity model for the screen; see ui_model.h. */
+#include "ui_model.h"
+#include "json.h"
+
+#include <stdio.h>
+#include <string.h>
+
+void ui_model_init(ui_model *m) { memset(m, 0, sizeof *m); }
+
+static ent_type type_from_str(const char *t)
+{
+    if (!strcmp(t, "light")) return ENT_LIGHT;
+    if (!strcmp(t, "switch") || !strcmp(t, "fan") || !strcmp(t, "input_boolean")) return ENT_SWITCH;
+    if (!strcmp(t, "media_player")) return ENT_MEDIA;
+    if (!strcmp(t, "scene") || !strcmp(t, "script")) return ENT_SCENE;
+    return ENT_OTHER;
+}
+
+static ent_type type_from_id(const char *id)
+{
+    char dom[32];
+    const char *dot = strchr(id, '.');
+    size_t n = dot ? (size_t)(dot - id) : 0;
+    if (n == 0 || n >= sizeof dom) return ENT_OTHER;
+    memcpy(dom, id, n);
+    dom[n] = 0;
+    return type_from_str(dom);
+}
+
+int ui_model_set_config(ui_model *m, const char *json, size_t len)
+{
+    ui_model old = *m;
+    size_t pos = 0, ellen;
+    const char *el;
+    int n = 0, i;
+
+    /* Accept a bare array or {"entities":[...]} */
+    {
+        const char *arr;
+        size_t alen;
+        if (json_find(json, len, "entities", &arr, &alen) == 'a') { json = arr; len = alen; }
+    }
+    {
+        size_t k = 0;
+        while (k < len && (json[k] == ' ' || json[k] == '\n' || json[k] == '\r' || json[k] == '\t')) k++;
+        if (k >= len || json[k] != '[') return -1;
+    }
+
+    memset(m->e, 0, sizeof m->e);
+    while (n < UI_MAX_ENTITIES && json_array_next(json, len, &pos, &el, &ellen)) {
+        ui_entity *e = &m->e[n];
+        char t[24];
+        if (json_get_str(el, ellen, "id", e->id, sizeof e->id) != 0 || !strchr(e->id, '.')) continue;
+        if (json_get_str(el, ellen, "name", e->name, sizeof e->name) != 0)
+            snprintf(e->name, sizeof e->name, "%s", strchr(e->id, '.') + 1);
+        e->type = json_get_str(el, ellen, "type", t, sizeof t) == 0 ? type_from_str(t) : type_from_id(e->id);
+        e->level = -1;
+        for (i = 0; i < old.n; i++) {
+            if (!strcmp(old.e[i].id, e->id)) {
+                e->known = old.e[i].known;
+                e->on = old.e[i].on;
+                e->level = old.e[i].level;
+                memcpy(e->state, old.e[i].state, sizeof e->state);
+                break;
+            }
+        }
+        n++;
+    }
+    m->n = n;
+    m->version++;
+    return n;
+}
+
+int ui_model_set_state(ui_model *m, const char *entity_id, const char *json, size_t len)
+{
+    int i;
+    for (i = 0; i < m->n; i++) {
+        ui_entity *e = &m->e[i];
+        double lv;
+        if (strcmp(e->id, entity_id)) continue;
+        if (json_get_str(json, len, "state", e->state, sizeof e->state) != 0) {
+            /* Plain payload: "on" / "off" / "playing" ... */
+            size_t k = len < sizeof e->state - 1 ? len : sizeof e->state - 1;
+            memcpy(e->state, json, k);
+            e->state[k] = 0;
+        }
+        e->on = !strcmp(e->state, "on") || !strcmp(e->state, "playing") || !strcmp(e->state, "open");
+        if (json_get_num(json, len, "level", &lv) == 0) {
+            if (lv < 0) lv = 0;
+            if (lv > 100) lv = 100;
+            e->level = (int)(lv + 0.5);
+        }
+        e->known = 1;
+        m->version++;
+        return 0;
+    }
+    return -1;
+}
+
+int ui_entity_has_level(const ui_entity *e)
+{
+    return e->type == ENT_LIGHT || e->type == ENT_MEDIA;
+}
+
+static int cmd(const ui_entity *e, const char *action, int level, char *out, size_t cap)
+{
+    char id[96];
+    int n;
+    if (json_put_str(id, sizeof id, e->id) < 0) return -1;
+    if (level >= 0)
+        n = snprintf(out, cap, "{\"entity_id\":%s,\"action\":\"%s\",\"level\":%d}", id, action, level);
+    else
+        n = snprintf(out, cap, "{\"entity_id\":%s,\"action\":\"%s\"}", id, action);
+    return (n < 0 || (size_t)n >= cap) ? -1 : n;
+}
+
+int ui_cmd_toggle(const ui_entity *e, char *out, size_t cap)
+{
+    if (e->type == ENT_OTHER) return -1;
+    return cmd(e, e->type == ENT_SCENE ? "activate" : "toggle", -1, out, cap);
+}
+
+int ui_cmd_set_level(const ui_entity *e, int level, char *out, size_t cap)
+{
+    if (!ui_entity_has_level(e)) return -1;
+    if (level < 0) level = 0;
+    if (level > 100) level = 100;
+    return cmd(e, "set_level", level, out, cap);
+}
+
+const char *ui_entity_state_text(const ui_entity *e, char *buf, size_t cap)
+{
+    if (e->type == ENT_SCENE) snprintf(buf, cap, "Scene");
+    else if (!e->known) snprintf(buf, cap, "...");
+    else if (!strcmp(e->state, "unavailable") || !strcmp(e->state, "unknown")) snprintf(buf, cap, "Unavailable");
+    else if (e->type == ENT_MEDIA) snprintf(buf, cap, "%s", e->on ? "Playing" : (!strcmp(e->state, "off") ? "Off" : "Paused"));
+    else if (e->on && e->level >= 0 && e->type == ENT_LIGHT) snprintf(buf, cap, "On  %d%%", e->level);
+    else snprintf(buf, cap, "%s", e->on ? "On" : "Off");
+    return buf;
+}

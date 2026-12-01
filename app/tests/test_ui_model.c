@@ -1,0 +1,90 @@
+/* Unit tests for json.c and ui_model.c (the MQTT side of the screen UI). make test */
+#include "../src/json.h"
+#include "../src/ui_model.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static int g_fail, g_pass;
+#define CHECK(cond, ...) do { \
+    if (cond) g_pass++; \
+    else { g_fail++; fprintf(stderr, "FAIL %s:%d: ", __FILE__, __LINE__); \
+           fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } } while (0)
+
+#define S(x) x, strlen(x)
+
+static void test_json(void)
+{
+    const char *js = " { \"a\" : \"x\\\"y\", \"n\": -12.5, \"b\":true, \"o\":{\"k\":[1,2]}, \"arr\":[{\"id\":\"q\"}, {\"id\":\"r\"}] }";
+    const char *v, *el;
+    size_t vl, pos = 0, ell;
+    char buf[32];
+    double d;
+    int count = 0;
+
+    CHECK(json_get_str(S(js), "a", buf, sizeof buf) == 0 && !strcmp(buf, "x\"y"), "string unescape: %s", buf);
+    CHECK(json_get_num(S(js), "n", &d) == 0 && d == -12.5, "number");
+    CHECK(json_find(S(js), "b", &v, &vl) == 'b', "bool");
+    CHECK(json_find(S(js), "o", &v, &vl) == 'o' && vl == 11 && !memcmp(v, "{\"k\":[1,2]}", 11), "nested object skipped (%zu)", vl);
+    CHECK(json_find(S(js), "k", &v, &vl) == 0, "nested key not found at top level");
+    CHECK(json_find(S(js), "missing", &v, &vl) == 0, "missing key");
+    CHECK(json_find(S(js), "arr", &v, &vl) == 'a', "array");
+    while (json_array_next(v, vl, &pos, &el, &ell)) {
+        CHECK(json_get_str(el, ell, "id", buf, sizeof buf) == 0, "array element id");
+        count++;
+    }
+    CHECK(count == 2, "array count %d", count);
+    CHECK(json_find(S("not json"), "a", &v, &vl) == 0, "garbage");
+    CHECK(json_find(S("{\"a\":"), "a", &v, &vl) == 0 || vl == 0, "truncated");
+    CHECK(json_put_str(buf, sizeof buf, "a\"b\\c") == 9 && !strcmp(buf, "\"a\\\"b\\\\c\""), "put_str %s", buf);
+    CHECK(json_put_str(buf, 4, "toolong") == -1, "put_str overflow");
+}
+
+static void test_model(void)
+{
+    ui_model m;
+    char out[200];
+    const char *cfg = "[{\"id\":\"light.kitchen\",\"name\":\"Kitchen\"},"
+                      "{\"id\":\"media_player.sonos\"},"
+                      "{\"id\":\"switch.fan\",\"name\":\"Fan\",\"type\":\"switch\"},"
+                      "{\"id\":\"scene.movie\",\"name\":\"Movie\"},"
+                      "{\"name\":\"no id\"},{\"id\":\"nodot\"}]";
+    unsigned v0;
+
+    ui_model_init(&m);
+    CHECK(ui_model_set_config(&m, S(cfg)) == 4, "4 valid entities (got %d)", m.n);
+    CHECK(m.e[0].type == ENT_LIGHT && !strcmp(m.e[0].name, "Kitchen"), "light");
+    CHECK(m.e[1].type == ENT_MEDIA && !strcmp(m.e[1].name, "sonos"), "media default name '%s'", m.e[1].name);
+    CHECK(m.e[2].type == ENT_SWITCH && m.e[3].type == ENT_SCENE, "switch/scene");
+    CHECK(!m.e[0].known && m.e[0].level == -1, "no state yet");
+
+    v0 = m.version;
+    CHECK(ui_model_set_state(&m, "light.kitchen", S("{\"state\":\"on\",\"level\":63.6}")) == 0, "state applied");
+    CHECK(m.e[0].on && m.e[0].level == 64 && m.e[0].known && m.version != v0, "light on 64%%");
+    CHECK(ui_model_set_state(&m, "switch.fan", S("off")) == 0 && !m.e[2].on && m.e[2].known, "plain payload");
+    CHECK(ui_model_set_state(&m, "media_player.sonos", S("{\"state\":\"playing\",\"level\":250}")) == 0 &&
+          m.e[1].on && m.e[1].level == 100, "media clamps level");
+    CHECK(ui_model_set_state(&m, "light.unknown", S("{\"state\":\"on\"}")) == -1, "unknown entity ignored");
+
+    /* Config refresh keeps states of entities that remain. */
+    CHECK(ui_model_set_config(&m, S("{\"entities\":[{\"id\":\"switch.fan\"},{\"id\":\"light.kitchen\"}]}")) == 2, "wrapped config");
+    CHECK(!strcmp(m.e[1].id, "light.kitchen") && m.e[1].on && m.e[1].level == 64, "state kept across config");
+    CHECK(ui_model_set_config(&m, S("{\"x\":1}")) == -1, "bad config rejected");
+
+    CHECK(ui_cmd_toggle(&m.e[1], out, sizeof out) > 0 &&
+          !strcmp(out, "{\"entity_id\":\"light.kitchen\",\"action\":\"toggle\"}"), "toggle cmd %s", out);
+    CHECK(ui_cmd_set_level(&m.e[1], 130, out, sizeof out) > 0 &&
+          !strcmp(out, "{\"entity_id\":\"light.kitchen\",\"action\":\"set_level\",\"level\":100}"), "level cmd %s", out);
+    CHECK(ui_cmd_set_level(&m.e[0], 50, out, sizeof out) == -1, "switch has no level");
+
+    ui_model_set_config(&m, S("[{\"id\":\"scene.movie\"}]"));
+    CHECK(ui_cmd_toggle(&m.e[0], out, sizeof out) > 0 && strstr(out, "\"activate\""), "scene activates");
+}
+
+int main(void)
+{
+    test_json();
+    test_model();
+    printf("%d passed, %d failed\n", g_pass, g_fail);
+    return g_fail ? 1 : 0;
+}
