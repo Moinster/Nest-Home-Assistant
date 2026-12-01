@@ -137,12 +137,28 @@ static void test_forecast_pages(void)
     CHECK(ui_model_set_pages(&m, S("{}")) == -1, "not an array");
 }
 
+static void test_rooms(void)
+{
+    ui_model m;
+    char out[200];
+    const char *cfg = "[{\"id\":\"light.k1\",\"name\":\"Ceiling\",\"room\":\"Kitchen\"},"
+                      "{\"id\":\"switch.fan\",\"name\":\"Fan\"},"
+                      "{\"id\":\"light.k2\",\"name\":\"Table\",\"room\":\"Kitchen\"}]";
+    ui_model_init(&m);
+    CHECK(ui_model_set_config(&m, S(cfg)) == 3, "3 entities");
+    CHECK(!strcmp(m.e[0].room, "Kitchen") && !m.e[1].room[0] && !strcmp(m.e[2].room, "Kitchen"), "rooms parsed");
+    CHECK(ui_cmd_set_on(&m.e[0], 1, out, sizeof out) > 0 &&
+          !strcmp(out, "{\"entity_id\":\"light.k1\",\"action\":\"turn_on\"}"), "turn_on %s", out);
+    CHECK(ui_cmd_set_on(&m.e[2], 0, out, sizeof out) > 0 && strstr(out, "\"turn_off\""), "turn_off");
+}
+
 int main(void)
 {
     test_json();
     test_model();
     test_weather();
     test_forecast_pages();
+    test_rooms();
     printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

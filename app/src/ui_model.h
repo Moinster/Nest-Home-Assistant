@@ -3,7 +3,8 @@
  *
  * MQTT topics (base = nest_ha/<node_id>), see docs/ui.md:
  *   <base>/ui/entities          HA -> Nest, retained: [{"id":"light.kitchen","name":"Kitchen"}, ...]
- *                               optional "type"; default from the id's domain
+ *                               optional "type" (default from the id's domain) and "room"
+ *                               (entities with the same room share one Room screen)
  *   <base>/ui/state/<entity_id> HA -> Nest: {"state":"on","level":60}   level 0..100, optional
  *   <base>/ui/weather           HA -> Nest, retained: {"condition":"rainy","temperature":43,
  *                               "unit":"F","high":50,"low":38,"night":false}  (HA condition names)
@@ -34,6 +35,7 @@ typedef enum {
 typedef struct {
     char id[64];
     char name[32];
+    char room[24];  /* "" = shown on its own; otherwise grouped on a Room screen */
     ent_type type;
     int known;      /* a state has been received */
     int on;         /* 1 on/playing, 0 off */
@@ -100,6 +102,8 @@ int ui_entity_has_level(const ui_entity *e);
 /* Format commands; return length or -1. */
 int ui_cmd_toggle(const ui_entity *e, char *out, size_t cap);
 int ui_cmd_set_level(const ui_entity *e, int level, char *out, size_t cap);
+/* turn_on / turn_off (used by a room's "All lights"). */
+int ui_cmd_set_on(const ui_entity *e, int on, char *out, size_t cap);
 const char *ui_entity_state_text(const ui_entity *e, char *buf, size_t cap);
 
 #endif

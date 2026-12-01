@@ -23,6 +23,12 @@ below, 165 automated checks). Not run on the Nest yet.
 |---|---|---|---|
 | ![](screenshots/ui/20-forecast.png) | ![](screenshots/ui/24-forecast-days-only.png) | ![](screenshots/ui/21-calendar.png) | ![](screenshots/ui/22-glance.png) |
 
+### Rooms
+
+| Room stop | Room list |
+|---|---|
+| ![](screenshots/ui/31-room.png) | ![](screenshots/ui/32-room-list.png) |
+
 ### Settings
 
 | Settings stop | List | Brightness | Wi-Fi setup | About |
@@ -74,6 +80,11 @@ container's UTC time.)
     `--units`, `--ring-step` and `--click` on the command line override the file.
   - Clockwise moves forward (the ring sensor counts the other way, so the driver negates
     it; `--ring-reverse 1` restores the raw direction).
+- **Rooms:** pick HA areas in the blueprint and each becomes one stop ("Kitchen, 2 of 3
+  on"). Click it for a list: **All lights** (turns everything off if any light is on,
+  otherwise all on), then each light. Click a light to control it like any device (click
+  toggles, turn for brightness); while a light is open, turning moves to the next light in
+  the room. Hold goes back one level.
 - **Browse:** one entity per screen. **Turn** the ring to step through the entities
   (wraps around). **Click** toggles a light/switch/fan, plays or pauses a media player,
   or runs a scene/script. **Long-press** goes back home.
@@ -93,12 +104,12 @@ container's UTC time.)
 
 | Topic | Direction | Payload |
 |---|---|---|
-| `<base>/ui/entities` | HA → Nest, retained | `[{"id":"light.kitchen","name":"Kitchen"}, ...]` in display order. Optional `"type"`; otherwise taken from the domain. Max 16 entities. |
+| `<base>/ui/entities` | HA → Nest, retained | `[{"id":"light.kitchen","name":"Kitchen"}, ...]` in display order. Optional `"type"` (otherwise taken from the domain) and `"room"` (entities with the same room share one Room stop). Max 16 entities. |
 | `<base>/ui/state/<entity_id>` | HA → Nest, retained | `{"state":"on","level":60}`. `level` is 0–100 (brightness % / volume %) or null. A bare `on`/`off` also works. |
 | `<base>/ui/weather` | HA → Nest, retained | `{"condition":"cloudy","temperature":43,"unit":"F","high":47,"low":36,"night":false}`. HA condition names; high/low may be null. |
 | `<base>/ui/forecast` | HA → Nest, retained | `{"unit":"F","days":[{"day":"Tue","cond":"rainy","hi":47,"lo":36,"rain":60}],"hours":[{"time":"4 PM","cond":"cloudy","temp":44}]}`. Up to 5 days and 4 hours; `rain` may be null. |
 | `<base>/ui/pages` | HA → Nest, retained | `[{"id":"calendar","title":"Calendar","items":[{"label":"Dentist","value":"Today 3:30 PM"}]},{"id":"glance","title":"Glance","items":[...]}]`. Up to 3 pages of 5 items, shown in this order; empty pages are skipped. |
-| `<base>/ui/cmd` | Nest → HA | `{"entity_id":"light.kitchen","action":"toggle"}`, `{"entity_id":"light.kitchen","action":"set_level","level":60}`, `{"entity_id":"scene.movie","action":"activate"}` |
+| `<base>/ui/cmd` | Nest → HA | `{"entity_id":"light.kitchen","action":"toggle"}`, `{"entity_id":"light.kitchen","action":"set_level","level":60}`, `{"entity_id":"scene.movie","action":"activate"}`, `{"entity_id":"light.k1","action":"turn_on"}` / `turn_off` (a room's All lights) |
 
 Supported domains: `light` (toggle, brightness), `switch`/`fan`/`input_boolean` (toggle),
 `media_player` (play/pause, volume), `scene`/`script` (activate).
@@ -115,9 +126,13 @@ automation blueprint that does all three jobs:
    `weather.get_forecasts`: on change, at sunrise/sunset (day/night backdrop), and every
    30 min.
    It also publishes the forecast: daily (and hourly when the weather integration has it).
-4. Every 5 minutes, publish the Calendar page (next 7 days from the picked calendars, via
+4. Lights in the picked **rooms** (HA areas; light groups skipped) are sent with their room
+   name and kept in sync. Their entity IDs come from the areas, so their changes are caught
+   with a `state_changed` event trigger, and a top-level condition drops every other event
+   before the automation runs. Commands are accepted for picked entities and these lights only.
+5. Every 5 minutes, publish the Calendar page (next 7 days from the picked calendars, via
    `calendar.get_events`) and the Glance page (the picked entities).
-5. Carry out commands from `<base>/ui/cmd`. **Only entities picked in the blueprint are
+6. Carry out commands from `<base>/ui/cmd`. **Only entities picked in the blueprint are
    accepted**, so anything else that can publish to the broker can't reach other devices.
 
 To use it (not done yet, nothing has been created in HA):

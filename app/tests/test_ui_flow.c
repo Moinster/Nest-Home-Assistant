@@ -19,6 +19,7 @@ static int g_fail, g_pass;
     else { g_fail++; fprintf(stderr, "FAIL %s:%d: ", __FILE__, __LINE__); \
            fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } } while (0)
 
+static int g_trace;
 static void in(input_event_type t, int v)
 {
     input_event ev;
@@ -26,6 +27,7 @@ static void in(input_event_type t, int v)
     ev.value = v;
     ui_on_input(&ev);
     ui_service();
+    if (g_trace) fprintf(stderr, "  in(%d,%d) -> mode %d sel %d\n", t, v, ui_get_mode(), ui_get_sel());
 }
 
 /* Pop one command; "" if none. */
@@ -132,6 +134,57 @@ int main(void)
     in(EV_LONG_PRESS, 0);
     in(EV_ROTATE, -1);
     CHECK(ui_get_sel() == 4, "counter-clockwise from home -> last device (sel %d)", ui_get_sel());
+
+    /* Rooms: lights with the same room share one stop; click lists them. */
+    {
+        static const char rc[] =
+            "[{\"id\":\"light.k1\",\"name\":\"Ceiling\",\"room\":\"Kitchen\"},"
+            "{\"id\":\"switch.fan\",\"name\":\"Fan\"},"
+            "{\"id\":\"light.k2\",\"name\":\"Table\",\"room\":\"Kitchen\"},"
+            "{\"id\":\"light.k3\",\"name\":\"Island\",\"room\":\"Kitchen\"}]";
+        static const char st_on[] = "{\"state\":\"on\",\"level\":40}";
+        ui_model_set_config(&m, rc, strlen(rc));
+        ui_model_set_state(&m, "light.k2", st_on, strlen(st_on));
+        ui_service();
+        in(EV_LONG_PRESS, 0);
+        in(EV_LONG_PRESS, 0);
+        in(EV_LONG_PRESS, 0);                                 /* home */
+        in(EV_ROTATE, 1);                                     /* forecast */
+        in(EV_ROTATE, 1);                                     /* glance */
+        in(EV_ROTATE, 1);                                     /* Kitchen room (first light's position) */
+        CHECK(ui_get_mode() == UI_BROWSE && ui_get_sel() == 2, "room stop (sel %d)", ui_get_sel());
+        in(EV_ROTATE, 1);
+        CHECK(ui_get_sel() == 3, "then the fan: 3 lights = 1 stop (sel %d)", ui_get_sel());
+        in(EV_ROTATE, -1);
+        in(EV_CLICK, 0);
+        CHECK(ui_get_mode() == UI_ROOM, "click opens the room list");
+        in(EV_CLICK, 0);                                      /* row 0: All lights, one is on -> all off */
+        {
+            char first[256];
+            snprintf(first, sizeof first, "%s", cmd());
+            CHECK(!strcmp(first, "{\"entity_id\":\"light.k2\",\"action\":\"turn_off\"}") && *cmd() == 0,
+                  "All lights: only the lit one is turned off (got %s, mode %d)", first, ui_get_mode());
+        }
+        in(EV_ROTATE, 1);
+        in(EV_ROTATE, 1);                                     /* row 2: Table */
+        in(EV_CLICK, 0);
+        CHECK(ui_get_mode() == UI_ROOM_ENT, "click opens the light");
+        in(EV_CLICK, 0);
+        CHECK(!strcmp(cmd(), "{\"entity_id\":\"light.k2\",\"action\":\"toggle\"}") && ui_get_mode() == UI_ADJUST,
+              "toggle + brightness for the room's light");
+        in(EV_LONG_PRESS, 0);
+        CHECK(ui_get_mode() == UI_ROOM_ENT, "hold: back to the light");
+        in(EV_ROTATE, 1);
+        in(EV_CLICK, 0);
+        CHECK(!strcmp(cmd(), "{\"entity_id\":\"light.k3\",\"action\":\"toggle\"}"), "turning moves to the next light");
+        in(EV_LONG_PRESS, 0);
+        in(EV_LONG_PRESS, 0);
+        CHECK(ui_get_mode() == UI_ROOM, "back to the room list");
+        in(EV_LONG_PRESS, 0);
+        CHECK(ui_get_mode() == UI_BROWSE && ui_get_sel() == 2, "back to browsing at the room");
+        while (*cmd()) ;
+        ui_model_set_config(&m, cfg, strlen(cfg));            /* restore for the settings checks */
+    }
 
     /* Settings: last stop on the ring; click opens the list, rows change values. */
     {

@@ -15,7 +15,7 @@
 #include "ui_model.h"
 #include "settings.h"
 
-typedef enum { UI_HOME = 0, UI_BROWSE, UI_ADJUST,
+typedef enum { UI_HOME = 0, UI_BROWSE, UI_ADJUST, UI_ROOM, UI_ROOM_ENT,
                UI_SETTINGS, UI_SET_EDIT, UI_WIFI, UI_ABOUT } ui_mode;
 
 /* Actions the UI asks main() to carry out (ui_take_action). */
