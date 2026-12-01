@@ -91,6 +91,13 @@ uint32_t ui_tick_ms(void)
 
 static long now_ms(void) { return (long)ui_tick_ms(); }
 
+/* Round to nearest int. Not lrint(): on the Nest's 2008 ARM libm it returns garbage
+ * (2147483647), found in the first on-device test. */
+static int iround(double v)
+{
+    return v >= 0 ? (int)(v + 0.5) : -(int)(-v + 0.5);
+}
+
 /* ---- colours / helpers ---- */
 #define C_BG      lv_color_hex(0x000000)
 #define C_TEXT    lv_color_hex(0xf2f2f2)
@@ -185,7 +192,7 @@ static void build(void)
 static void fmt_temp(char *out, size_t cap, double c)
 {
     if (isnan(c) || c != c) { snprintf(out, cap, "--"); return; }
-    snprintf(out, cap, "%d", (int)lrint(U.fahrenheit ? c * 9.0 / 5.0 + 32.0 : c));
+    snprintf(out, cap, "%d", iround(U.fahrenheit ? c * 9.0 / 5.0 + 32.0 : c));
 }
 
 /* Outdoor temperature in the display unit; w_f: the value is in °F. */
@@ -193,7 +200,7 @@ static int out_deg(double v, int w_f)
 {
     if (w_f && !U.fahrenheit) v = (v - 32.0) * 5.0 / 9.0;
     if (!w_f && U.fahrenheit) v = v * 9.0 / 5.0 + 32.0;
-    return (int)lrint(v);
+    return iround(v);
 }
 
 static void layout_home(int weather)
@@ -255,7 +262,7 @@ static void draw_home(void)
     lv_label_set_text(U.temp_unit, U.fahrenheit ? "°F" : "°C");
     lv_obj_align_to(U.temp_unit, U.temp, LV_ALIGN_OUT_RIGHT_TOP, 4, 6);
     if (U.sensors.humidity_pct == U.sensors.humidity_pct)
-        snprintf(h, sizeof h, "Humidity %d%%", (int)lrint(U.sensors.humidity_pct));
+        snprintf(h, sizeof h, "Humidity %d%%", iround(U.sensors.humidity_pct));
     else
         snprintf(h, sizeof h, "Humidity --");
     lv_label_set_text(U.hum, h);

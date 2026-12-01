@@ -1,7 +1,6 @@
 /* Tiny JSON reader; see json.h. */
 #include "json.h"
 
-#include <stdlib.h>
 #include <string.h>
 
 static size_t skip_ws(const char *s, size_t i, size_t n)
@@ -99,17 +98,36 @@ int json_get_str(const char *js, size_t len, const char *key, char *out, size_t 
     return 0;
 }
 
+/* Parse a JSON number by hand. Not strtod(): on the Nest's 2008 glibc it returns 0
+ * for every input (floating-point ABI mismatch), found in the first on-device test. */
+static int parse_number(const char *s, size_t n, double *out)
+{
+    size_t i = 0;
+    double v = 0, scale = 1;
+    int neg = 0, digits = 0, ex = 0, exneg = 0;
+    if (i < n && (s[i] == '-' || s[i] == '+')) neg = s[i++] == '-';
+    while (i < n && s[i] >= '0' && s[i] <= '9') { v = v * 10 + (s[i++] - '0'); digits++; }
+    if (i < n && s[i] == '.') {
+        i++;
+        while (i < n && s[i] >= '0' && s[i] <= '9') { scale /= 10; v += (s[i++] - '0') * scale; digits++; }
+    }
+    if (!digits) return -1;
+    if (i < n && (s[i] == 'e' || s[i] == 'E')) {
+        i++;
+        if (i < n && (s[i] == '-' || s[i] == '+')) exneg = s[i++] == '-';
+        while (i < n && s[i] >= '0' && s[i] <= '9' && ex < 400) ex = ex * 10 + (s[i++] - '0');
+        while (ex-- > 0) v = exneg ? v / 10 : v * 10;
+    }
+    *out = neg ? -v : v;
+    return 0;
+}
+
 int json_get_num(const char *js, size_t len, const char *key, double *out)
 {
     const char *v;
     size_t vl;
-    char tmp[32];
-    char *end;
-    if (json_find(js, len, key, &v, &vl) != 'n' || vl >= sizeof tmp) return -1;
-    memcpy(tmp, v, vl);
-    tmp[vl] = 0;
-    *out = strtod(tmp, &end);
-    return end == tmp ? -1 : 0;
+    if (json_find(js, len, key, &v, &vl) != 'n') return -1;
+    return parse_number(v, vl, out);
 }
 
 int json_array_next(const char *a, size_t alen, size_t *pos, const char **el, size_t *ellen)

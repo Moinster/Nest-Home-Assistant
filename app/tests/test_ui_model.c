@@ -25,6 +25,11 @@ static void test_json(void)
 
     CHECK(json_get_str(S(js), "a", buf, sizeof buf) == 0 && !strcmp(buf, "x\"y"), "string unescape: %s", buf);
     CHECK(json_get_num(S(js), "n", &d) == 0 && d == -12.5, "number");
+    CHECK(json_get_num(S("{\"a\":63.6}"), "a", &d) == 0 && d > 63.59 && d < 63.61, "decimal %f", d);
+    CHECK(json_get_num(S("{\"a\":1.5e2}"), "a", &d) == 0 && d == 150, "exponent %f", d);
+    CHECK(json_get_num(S("{\"a\":-2E-1}"), "a", &d) == 0 && d < -0.19 && d > -0.21, "neg exponent %f", d);
+    CHECK(json_get_num(S("{\"a\":0}"), "a", &d) == 0 && d == 0, "zero");
+    CHECK(json_get_num(S("{\"a\":-}"), "a", &d) == -1, "bare minus rejected");
     CHECK(json_find(S(js), "b", &v, &vl) == 'b', "bool");
     CHECK(json_find(S(js), "o", &v, &vl) == 'o' && vl == 11 && !memcmp(v, "{\"k\":[1,2]}", 11), "nested object skipped (%zu)", vl);
     CHECK(json_find(S(js), "k", &v, &vl) == 0, "nested key not found at top level");
