@@ -5,7 +5,7 @@ The nest-ha app draws its own UI on the Nest's round 320×320 screen with
 click drive it, and it shows and controls Home Assistant entities over MQTT.
 
 Status 2026-12-01: built and tested **on the PC only** (headless simulator, screenshots
-below, 148 automated checks). Not run on the Nest yet.
+below, 165 automated checks). Not run on the Nest yet.
 
 ## Screens
 
@@ -16,6 +16,12 @@ below, 148 automated checks). Not run on the Nest yet.
 | Light off | Switch | Scene | Home, no entities yet |
 |---|---|---|---|
 | ![](screenshots/ui/04-light-off.png) | ![](screenshots/ui/08-switch.png) | ![](screenshots/ui/09-scene.png) | ![](screenshots/ui/01-home-no-entities.png) |
+
+### Forecast, Calendar and Glance
+
+| Forecast (hours + days) | Forecast (days only) | Calendar | Glance |
+|---|---|---|---|
+| ![](screenshots/ui/20-forecast.png) | ![](screenshots/ui/24-forecast-days-only.png) | ![](screenshots/ui/21-calendar.png) | ![](screenshots/ui/22-glance.png) |
 
 ### Weather backdrop (home screen)
 
@@ -39,6 +45,16 @@ container's UTC time.)
   the bottom. Everything is static (no animation) and only redrawn when the sky changes.
   With no weather received, the home screen stays plain black. Outdoor temperatures are
   converted to the screen's unit if HA uses the other one.
+- **Ring order:** Home → **Forecast** → **Calendar** → **Glance** → your devices (and
+  counter-clockwise from home goes straight to the last device). A screen with nothing to
+  show is skipped.
+- **Forecast:** the next 4 hours (time, icon, temperature) and the next 4 days (or 5 days
+  when HA has no hourly forecast): day, icon, rain chance when HA provides it and it's
+  20 % or more, high and low.
+- **Calendar:** the next 4 upcoming events from the chosen calendars, merged in time
+  order: title, and "Today 3:30 PM" / "Tomorrow 5:00 PM" / "Thu Dec 4, all day".
+- **Glance:** up to 4 entities you pick, as name + value (trash day, packages, energy,
+  door locks...). Numbers use HA's display precision, other states HA's translated names.
 - **Browse:** one entity per screen. **Turn** the ring to step through the entities
   (wraps around). **Click** toggles a light/switch/fan, plays or pauses a media player,
   or runs a scene/script. **Long-press** goes back home.
@@ -61,6 +77,8 @@ container's UTC time.)
 | `<base>/ui/entities` | HA → Nest, retained | `[{"id":"light.kitchen","name":"Kitchen"}, ...]` in display order. Optional `"type"`; otherwise taken from the domain. Max 16 entities. |
 | `<base>/ui/state/<entity_id>` | HA → Nest, retained | `{"state":"on","level":60}`. `level` is 0–100 (brightness % / volume %) or null. A bare `on`/`off` also works. |
 | `<base>/ui/weather` | HA → Nest, retained | `{"condition":"cloudy","temperature":43,"unit":"F","high":47,"low":36,"night":false}`. HA condition names; high/low may be null. |
+| `<base>/ui/forecast` | HA → Nest, retained | `{"unit":"F","days":[{"day":"Tue","cond":"rainy","hi":47,"lo":36,"rain":60}],"hours":[{"time":"4 PM","cond":"cloudy","temp":44}]}`. Up to 5 days and 4 hours; `rain` may be null. |
+| `<base>/ui/pages` | HA → Nest, retained | `[{"id":"calendar","title":"Calendar","items":[{"label":"Dentist","value":"Today 3:30 PM"}]},{"id":"glance","title":"Glance","items":[...]}]`. Up to 3 pages of 5 items, shown in this order; empty pages are skipped. |
 | `<base>/ui/cmd` | Nest → HA | `{"entity_id":"light.kitchen","action":"toggle"}`, `{"entity_id":"light.kitchen","action":"set_level","level":60}`, `{"entity_id":"scene.movie","action":"activate"}` |
 
 Supported domains: `light` (toggle, brightness), `switch`/`fan`/`input_boolean` (toggle),
@@ -77,7 +95,10 @@ automation blueprint that does all three jobs:
 3. Publish the weather entity's condition and temperature, plus today's high/low from
    `weather.get_forecasts`: on change, at sunrise/sunset (day/night backdrop), and every
    30 min.
-4. Carry out commands from `<base>/ui/cmd`. **Only entities picked in the blueprint are
+   It also publishes the forecast: daily (and hourly when the weather integration has it).
+4. Every 5 minutes, publish the Calendar page (next 7 days from the picked calendars, via
+   `calendar.get_events`) and the Glance page (the picked entities).
+5. Carry out commands from `<base>/ui/cmd`. **Only entities picked in the blueprint are
    accepted**, so anything else that can publish to the broker can't reach other devices.
 
 To use it (not done yet, nothing has been created in HA):
@@ -85,8 +106,9 @@ To use it (not done yet, nothing has been created in HA):
 1. **Settings → Automations & scenes → Blueprints → Import blueprint**, and paste the
    GitHub URL of the file (it has `source_url`, so it can be re-imported after updates).
 2. **Create automation** from it, then pick the entities in the order you want them on the
-   ring and the weather entity (yours is `weather.forecast_home`). Keep node id `nest_ha`
-   unless the app runs with another `--node-id`.
+   ring and the weather entity (yours is `weather.forecast_home`). Optionally pick
+   calendars (you have Birthdays, Elem calendar, Family, Family calendar) and any entities
+   for Glance. Keep node id `nest_ha` unless the app runs with another `--node-id`.
 
 ## Running it
 

@@ -67,6 +67,10 @@ static void on_msg(const char *topic, const char *payload, size_t len, void *ctx
         ui_model_set_state(mx->model, topic + 6, payload, len);
     } else if (!strcmp(topic, "weather")) {
         ui_model_set_weather(mx->model, payload, len);
+    } else if (!strcmp(topic, "forecast")) {
+        ui_model_set_forecast(mx->model, payload, len);
+    } else if (!strcmp(topic, "pages")) {
+        ui_model_set_pages(mx->model, payload, len);
     }
 }
 
@@ -172,8 +176,7 @@ static int screenshots(const char *dir)
     ui_force(UI_BROWSE, 4); rc |= shot(dir, "09-scene");
 
     /* Weather backdrops on the home screen. */
-    {
-        static const struct { const char *name, *json; } wx[] = {
+    static const struct { const char *name, *json; } wx[] = {
             { "10-weather-sunny", "{\"condition\":\"sunny\",\"temperature\":58,\"unit\":\"F\",\"high\":63,\"low\":44,\"night\":false}" },
             { "11-weather-partly", "{\"condition\":\"partlycloudy\",\"temperature\":51,\"unit\":\"F\",\"high\":55,\"low\":40,\"night\":false}" },
             { "12-weather-cloudy", "{\"condition\":\"cloudy\",\"temperature\":43,\"unit\":\"F\",\"high\":47,\"low\":36,\"night\":false}" },
@@ -184,13 +187,59 @@ static int screenshots(const char *dir)
             { "17-weather-clear-night", "{\"condition\":\"clear-night\",\"temperature\":34,\"unit\":\"F\",\"high\":48,\"low\":30,\"night\":true}" },
             { "18-weather-cloudy-night", "{\"condition\":\"partlycloudy\",\"temperature\":36,\"unit\":\"F\",\"high\":48,\"low\":30,\"night\":true}" },
             { "19-weather-celsius", "{\"condition\":\"rainy\",\"temperature\":5,\"unit\":\"C\",\"high\":7,\"low\":3,\"night\":false}" },
-        };
+    };
+    {
         for (i = 0; i < sizeof wx / sizeof wx[0]; i++) {
             ui_model_set_weather(&g_model, wx[i].json, strlen(wx[i].json));
             ui_force(UI_HOME, 0);
             ui_service();
             rc |= shot(dir, wx[i].name);
         }
+    }
+
+    /* Forecast, calendar and glance screens (they come before the devices on the ring). */
+    {
+        static const char fc[] =
+            "{\"unit\":\"F\",\"days\":["
+            "{\"day\":\"Tue\",\"cond\":\"cloudy\",\"hi\":47,\"lo\":36,\"rain\":10},"
+            "{\"day\":\"Wed\",\"cond\":\"rainy\",\"hi\":45,\"lo\":38,\"rain\":80},"
+            "{\"day\":\"Thu\",\"cond\":\"partlycloudy\",\"hi\":50,\"lo\":35,\"rain\":20},"
+            "{\"day\":\"Fri\",\"cond\":\"snowy\",\"hi\":33,\"lo\":24,\"rain\":60},"
+            "{\"day\":\"Sat\",\"cond\":\"sunny\",\"hi\":41,\"lo\":27,\"rain\":0}],"
+            "\"hours\":["
+            "{\"time\":\"4 PM\",\"cond\":\"cloudy\",\"temp\":44},"
+            "{\"time\":\"5 PM\",\"cond\":\"cloudy\",\"temp\":43},"
+            "{\"time\":\"6 PM\",\"cond\":\"rainy\",\"temp\":41},"
+            "{\"time\":\"7 PM\",\"cond\":\"rainy\",\"temp\":40}]}";
+        static const char fc_days_only[] =
+            "{\"unit\":\"F\",\"days\":["
+            "{\"day\":\"Tue\",\"cond\":\"lightning-rainy\",\"hi\":66,\"lo\":58,\"rain\":90},"
+            "{\"day\":\"Wed\",\"cond\":\"partlycloudy\",\"hi\":70,\"lo\":55,\"rain\":10},"
+            "{\"day\":\"Thu\",\"cond\":\"sunny\",\"hi\":74,\"lo\":57,\"rain\":0},"
+            "{\"day\":\"Fri\",\"cond\":\"fog\",\"hi\":63,\"lo\":52},"
+            "{\"day\":\"Sat\",\"cond\":\"windy\",\"hi\":61,\"lo\":49,\"rain\":30}]}";
+        static const char pages[] =
+            "[{\"id\":\"calendar\",\"title\":\"Calendar\",\"items\":["
+            "{\"label\":\"Dentist\",\"value\":\"Today 3:30 PM\"},"
+            "{\"label\":\"Soccer practice\",\"value\":\"Tomorrow 5:00 PM\"},"
+            "{\"label\":\"Mom's birthday\",\"value\":\"Thu, all day\"},"
+            "{\"label\":\"School concert in the main gym\",\"value\":\"Fri 6:30 PM\"}]},"
+            "{\"id\":\"glance\",\"title\":\"Glance\",\"items\":["
+            "{\"label\":\"Trash pickup\",\"value\":\"Tomorrow\"},"
+            "{\"label\":\"Packages\",\"value\":\"2 arriving today\"},"
+            "{\"label\":\"Energy today\",\"value\":\"14.2 kWh\"},"
+            "{\"label\":\"Front door\",\"value\":\"Locked\"}]}]";
+        ui_model_set_weather(&g_model, wx[2].json, strlen(wx[2].json));
+        ui_model_set_forecast(&g_model, fc, strlen(fc));
+        ui_model_set_pages(&g_model, pages, strlen(pages));
+        ui_service();
+        ui_force(UI_BROWSE, 0); rc |= shot(dir, "20-forecast");
+        ui_force(UI_BROWSE, 1); rc |= shot(dir, "21-calendar");
+        ui_force(UI_BROWSE, 2); rc |= shot(dir, "22-glance");
+        ui_force(UI_BROWSE, 3); rc |= shot(dir, "23-first-device-after-pages");
+        ui_model_set_forecast(&g_model, fc_days_only, strlen(fc_days_only));
+        ui_service();
+        ui_force(UI_BROWSE, 0); rc |= shot(dir, "24-forecast-days-only");
     }
     LOGI("screenshots written to %s (%s)", dir, rc ? "with errors" : "ok");
     return rc;

@@ -106,11 +106,38 @@ static void test_weather(void)
     CHECK(m.wx.known && !strcmp(m.wx.condition, "clear-night"), "weather survives config");
 }
 
+static void test_forecast_pages(void)
+{
+    ui_model m;
+    const char *fc = "{\"unit\":\"F\",\"days\":[{\"day\":\"Tue\",\"cond\":\"cloudy\",\"hi\":47,\"lo\":36,\"rain\":10},"
+                     "{\"day\":\"Wed\",\"cond\":\"rainy\",\"hi\":45.6,\"lo\":null,\"rain\":null},{\"cond\":\"x\"},"
+                     "{\"day\":\"Thu\"},{\"day\":\"Fri\"},{\"day\":\"Sat\"},{\"day\":\"Sun\"}],"
+                     "\"hours\":[{\"time\":\"4 PM\",\"cond\":\"cloudy\",\"temp\":44}]}";
+    const char *pages = "[{\"id\":\"calendar\",\"title\":\"Calendar\",\"items\":[{\"label\":\"Dentist\",\"value\":\"Today 3 PM\"},"
+                        "{\"label\":\"No value\"},{\"value\":\"no label\"}]},"
+                        "{\"id\":\"glance\",\"title\":\"Glance\",\"items\":[]},{\"items\":[]},"
+                        "{\"title\":\"Extra\"},{\"title\":\"Too many\"}]";
+    ui_model_init(&m);
+    CHECK(ui_model_set_forecast(&m, S(fc)) == 0 && m.fc.known && m.fc.fahrenheit, "forecast parsed");
+    CHECK(m.fc.n_days == 5 && !strcmp(m.fc.d[4].day, "Sat"), "max 5 days, entry without day skipped (%d)", m.fc.n_days);
+    CHECK(m.fc.d[0].hi == 47 && m.fc.d[0].rain == 10 && isnan(m.fc.d[1].lo) && m.fc.d[1].rain == -1, "values / nulls");
+    CHECK(m.fc.n_hours == 1 && !strcmp(m.fc.h[0].time, "4 PM") && m.fc.h[0].temp == 44, "hours");
+    CHECK(ui_model_set_forecast(&m, S("{\"unit\":\"F\"}")) == -1 && m.fc.n_days == 5, "no days: rejected, old kept");
+
+    CHECK(ui_model_set_pages(&m, S(pages)) == 0, "pages parsed");
+    CHECK(m.n_pages == 3, "max 3 pages, untitled skipped (%d)", m.n_pages);
+    CHECK(!strcmp(m.pages[0].id, "calendar") && m.pages[0].n == 2 && !m.pages[0].it[1].value[0], "items, label required");
+    CHECK(m.pages[1].n == 0 && !strcmp(m.pages[2].title, "Extra"), "empty page kept (UI skips it)");
+    CHECK(ui_model_set_pages(&m, S("[]")) == 0 && m.n_pages == 0, "cleared");
+    CHECK(ui_model_set_pages(&m, S("{}")) == -1, "not an array");
+}
+
 int main(void)
 {
     test_json();
     test_model();
     test_weather();
+    test_forecast_pages();
     printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

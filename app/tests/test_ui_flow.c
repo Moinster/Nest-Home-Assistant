@@ -104,6 +104,30 @@ int main(void)
     CHECK(ui_get_mode() == UI_HOME, "entity list emptied -> home");
     CHECK(*cmd() == 0, "no stray commands");
 
+    /* Forecast and info pages come first on the ring; empty pages are skipped. */
+    ui_model_set_config(&m, cfg, strlen(cfg));
+    {
+        static const char fc[] = "{\"unit\":\"F\",\"days\":[{\"day\":\"Tue\",\"cond\":\"rainy\",\"hi\":45,\"lo\":38}]}";
+        static const char pg[] = "[{\"id\":\"calendar\",\"title\":\"Calendar\",\"items\":[]},"
+                                 "{\"id\":\"glance\",\"title\":\"Glance\",\"items\":[{\"label\":\"Trash\",\"value\":\"Tue\"}]}]";
+        CHECK(ui_model_set_forecast(&m, fc, strlen(fc)) == 0 && ui_model_set_pages(&m, pg, strlen(pg)) == 0 &&
+              m.n_pages == 2 && m.pages[1].n == 1, "flow fixtures parsed");
+    }
+    ui_service();
+    in(EV_ROTATE, 1);
+    CHECK(ui_get_mode() == UI_BROWSE && ui_get_sel() == 0, "home -> forecast first");
+    in(EV_CLICK, 0);
+    CHECK(*cmd() == 0 && ui_get_mode() == UI_BROWSE, "click on forecast does nothing");
+    in(EV_ROTATE, 1);
+    CHECK(ui_get_sel() == 1, "-> glance (empty calendar skipped)");
+    in(EV_ROTATE, 1);
+    in(EV_CLICK, 0);
+    CHECK(!strcmp(cmd(), "{\"entity_id\":\"light.kitchen\",\"action\":\"toggle\"}"), "then the first device");
+    in(EV_LONG_PRESS, 0);
+    in(EV_LONG_PRESS, 0);
+    in(EV_ROTATE, -1);
+    CHECK(ui_get_sel() == 4, "counter-clockwise from home -> last device (sel %d)", ui_get_sel());
+
     ui_close();
     printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

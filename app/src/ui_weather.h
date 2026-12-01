@@ -11,6 +11,9 @@
 /* Redraw the backdrop into `layer` (a full-screen object behind the home text).
  * w == NULL or !w->known: plain black, nothing drawn. */
 void ui_weather_draw(lv_obj_t *layer, const ui_weather *w);
+/* Small, brighter icon for lists (forecast). (cx, cy) = centre, size = width in px.
+ * Uses only discs/rects/labels, so any number can be drawn. */
+void ui_weather_icon(lv_obj_t *parent, int cx, int cy, int size, const char *cond, int night);
 /* Short display name for an HA condition, e.g. "Partly cloudy". */
 const char *ui_weather_name(const char *condition);
 

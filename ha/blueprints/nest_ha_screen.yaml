@@ -4,8 +4,9 @@ blueprint:
     Shows the chosen entities on the Nest's screen (nest-ha app) and lets its ring control
     them. Publishes the entity list and states to MQTT for the Nest, and carries out the
     toggle / brightness / volume commands it sends back. Only entities picked here can be
-    controlled from the Nest. Also sends the outdoor weather (condition, temperature,
-    today's high/low) for the home screen's backdrop. Topics are described in docs/ui.md.
+    controlled from the Nest. Also sends the outdoor weather and forecast, upcoming
+    calendar events and a "glance" list of any entities, each shown on its own screen.
+    Topics are described in docs/ui.md.
   domain: automation
   author: Nest-HA project
   source_url: https://github.com/Moinster/Nest-Home-Assistant/blob/main/ha/blueprints/nest_ha_screen.yaml
@@ -40,6 +41,24 @@ blueprint:
         entity:
           filter:
             - domain: weather
+    calendars:
+      name: Calendars (optional)
+      description: Upcoming events (next 7 days) from these calendars get a Calendar screen.
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: calendar
+    glance_entities:
+      name: Glance entities (optional)
+      description: >
+        Shown as name + value on a Glance screen (trash day, packages, energy, doors...).
+        Up to 5; the entity's name is used, so rename it in HA to change the label.
+      default: []
+      selector:
+        entity:
+          multiple: true
 
 # Commands must run in order (toggle, then brightness), and a burst of state changes
 # must all be published: queue them.
@@ -53,6 +72,8 @@ trigger_variables:
 variables:
   ents: !input entities
   wx: !input weather_entity
+  cals: !input calendars
+  glance: !input glance_entities
   base: "nest_ha/{{ node_id }}/ui"
 
 triggers:
@@ -82,6 +103,10 @@ triggers:
   - trigger: time_pattern
     minutes: "/30"
     id: weather
+  # Calendar + glance screens: refreshed every 5 minutes.
+  - trigger: time_pattern
+    minutes: "/5"
+    id: pages
 
 actions:
   - choose:
@@ -200,3 +225,86 @@ actions:
                 'high': today.get('temperature'),
                 'low': today.get('templow'),
                 'night': is_state('sun.sun', 'below_horizon')} | to_json }}
+      - action: weather.get_forecasts
+        target:
+          entity_id: "{{ wx }}"
+        data:
+          type: hourly
+        response_variable: fh
+        continue_on_error: true
+      - action: mqtt.publish
+        data:
+          topic: "{{ base }}/forecast"
+          retain: true
+          payload: >-
+            {% set days = fc[wx].forecast if fc is defined and wx in fc else [] %}
+            {% set hours = fh[wx].forecast if fh is defined and wx in fh else [] %}
+            {% set unit = state_attr(wx, 'temperature_unit') or '' %}
+            {% set ns = namespace(d=[], h=[]) %}
+            {% for f in days[:5] %}
+              {% set ns.d = ns.d + [{'day': as_timestamp(f.datetime) | timestamp_custom('%a'),
+                                     'cond': f.condition, 'hi': f.temperature, 'lo': f.get('templow'),
+                                     'rain': f.get('precipitation_probability')}] %}
+            {% endfor %}
+            {% for f in hours[1:5] %}
+              {% set ns.h = ns.h + [{'time': as_timestamp(f.datetime) | timestamp_custom('%-I %p'),
+                                     'cond': f.condition, 'temp': f.temperature}] %}
+            {% endfor %}
+            {{ {'unit': 'F' if 'F' in unit else 'C', 'days': ns.d, 'hours': ns.h} | to_json }}
+
+  # Calendar and glance screens (on announce and every 5 minutes). Screens with nothing
+  # to show are left out; the Nest skips them.
+  - if:
+      - condition: trigger
+        id:
+          - announce
+          - pages
+    then:
+      - if:
+          - condition: template
+            value_template: "{{ cals | count > 0 }}"
+        then:
+          - action: calendar.get_events
+            target:
+              entity_id: "{{ cals }}"
+            data:
+              duration:
+                days: 7
+            response_variable: cal
+            continue_on_error: true
+      - action: mqtt.publish
+        data:
+          topic: "{{ base }}/pages"
+          retain: true
+          payload: >-
+            {% set pages = namespace(l=[]) %}
+            {% if cals | count > 0 %}
+              {% set ev = namespace(l=[]) %}
+              {% for c in cals %}
+                {% for e in (cal[c].events if cal is defined and c in cal else []) %}
+                  {% set ev.l = ev.l + [e] %}
+                {% endfor %}
+              {% endfor %}
+              {% set items = namespace(l=[]) %}
+              {% for e in (ev.l | sort(attribute='start'))[:5] %}
+                {% set allday = 'T' not in e.start %}
+                {% set d = as_datetime(e.start) if allday else as_local(as_datetime(e.start)) %}
+                {% set dd = d.date() %}
+                {% set today = now().date() %}
+                {% set day = 'Today' if dd == today else ('Tomorrow' if dd == today + timedelta(days=1) else d.strftime('%a %b %-d')) %}
+                {% set items.l = items.l + [{'label': (e.summary or 'Event')[:38],
+                                             'value': day ~ (', all day' if allday else ' ' ~ d.strftime('%-I:%M %p'))}] %}
+              {% endfor %}
+              {% set pages.l = pages.l + [{'id': 'calendar', 'title': 'Calendar', 'items': items.l}] %}
+            {% endif %}
+            {% if glance | count > 0 %}
+              {% set items = namespace(l=[]) %}
+              {% for e in glance[:5] %}
+                {% set u = state_attr(e, 'unit_of_measurement') %}
+                {% set v = states(e, rounded=True) if is_number(states(e)) else state_translated(e) %}
+                {% set items.l = items.l + [{'label': (state_attr(e, 'friendly_name') or e)[:38],
+                                             'value': (v ~ (' ' ~ u if u else ''))[:26]}] %}
+              {% endfor %}
+              {% set pages.l = pages.l + [{'id': 'glance', 'title': 'Glance', 'items': items.l}] %}
+            {% endif %}
+            {{ pages.l | to_json }}

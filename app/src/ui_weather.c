@@ -97,21 +97,28 @@ static void stars(lv_obj_t *p)
     for (i = 0; i < sizeof s / sizeof s[0]; i++) disc(p, s[i][0], s[i][1], i % 3 ? 1 : 2, 0x3f4558);
 }
 
-static void cloud(lv_obj_t *p, int cx, int cy, int s, uint32_t col)
+static void rect(lv_obj_t *p, int x, int y, int w, int h, int radius, uint32_t col)
 {
-    /* s = width / 10 */
-    disc(p, cx - 2 * s, cy + s / 2, 2 * s, col);
-    disc(p, cx, cy - s / 2, 3 * s, col);
-    disc(p, cx + 3 * s, cy + s / 2, 2 * s, col);
-    {
-        lv_obj_t *b = lv_obj_create(p);
-        lv_obj_remove_style_all(b);
-        lv_obj_set_size(b, 9 * s, 2 * s + 2);
-        lv_obj_set_pos(b, cx - 4 * s, cy + s / 2);
-        lv_obj_set_style_radius(b, s, 0);
-        lv_obj_set_style_bg_color(b, lv_color_hex(col), 0);
-        lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
-    }
+    lv_obj_t *b = lv_obj_create(p);
+    lv_obj_remove_style_all(b);
+    lv_obj_set_size(b, w, h);
+    lv_obj_set_pos(b, x, y);
+    lv_obj_set_style_radius(b, radius, 0);
+    lv_obj_set_style_bg_color(b, lv_color_hex(col), 0);
+    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+}
+
+/* A wide, low cumulus, about 2:1: flat, round-ended base and three bumps on top, the
+ * largest centre-left. (cx, cy) = centre of its bounding box, w = width in pixels. */
+static void cloud(lv_obj_t *p, int cx, int cy, int w, uint32_t col)
+{
+    int h = w / 2, bottom = cy + h / 2, left = cx - w / 2;
+    int bh = h * 46 / 100;                          /* base height */
+    int r1 = w * 17 / 100, r2 = w * 25 / 100, r3 = w * 19 / 100;
+    rect(p, left, bottom - bh, w, bh, bh / 2, col);
+    disc(p, left + w * 27 / 100, bottom - bh / 2 - r1 * 6 / 10, r1, col); /* left */
+    disc(p, left + w * 48 / 100, bottom - h + r2, r2, col);              /* big, centre-left */
+    disc(p, left + w * 71 / 100, bottom - bh / 2 - r3 * 7 / 10, r3, col); /* right */
 }
 
 static void rain(lv_obj_t *p, int x0, int y0, int n, int len, uint32_t col)
@@ -174,36 +181,36 @@ void ui_weather_draw(lv_obj_t *layer, const ui_weather *w)
     case SKY_PARTLY:
         if (night) { stars(layer); moon(layer, 176, 52, 18); }
         else sun(layer, 174, 54, 15);
-        cloud(layer, 148, 74, 8, night ? 0x232833 : 0x343c48);
+        cloud(layer, 148, 84, 100, night ? 0x232833 : 0x343c48);
         break;
     case SKY_CLOUDY:
-        cloud(layer, 132, 54, 7, night ? 0x1c2027 : 0x2c3139);
-        cloud(layer, 180, 72, 9, night ? 0x242830 : 0x353a43);
+        cloud(layer, 128, 56, 84, night ? 0x1c2027 : 0x2c3139);
+        cloud(layer, 186, 82, 104, night ? 0x242830 : 0x353a43);
         break;
     case SKY_RAIN:
     case SKY_POUR:
-        cloud(layer, 158, 52, 9, night ? 0x232830 : 0x323843);
-        rain(layer, sky == SKY_POUR ? 104 : 116, 88, sky == SKY_POUR ? 6 : 4, sky == SKY_POUR ? 20 : 13, 0x284460);
+        cloud(layer, 160, 58, 116, night ? 0x232830 : 0x323843);
+        rain(layer, sky == SKY_POUR ? 110 : 122, 94, sky == SKY_POUR ? 6 : 4, sky == SKY_POUR ? 20 : 13, 0x284460);
         break;
     case SKY_SNOW:
     case SKY_HAIL:
-        cloud(layer, 158, 52, 9, night ? 0x262b33 : 0x363c46);
-        flakes(layer, 108, 92, 5, sky == SKY_HAIL ? 0x5c6570 : 0x4e5662);
+        cloud(layer, 160, 58, 116, night ? 0x262b33 : 0x363c46);
+        flakes(layer, 114, 96, 5, sky == SKY_HAIL ? 0x5c6570 : 0x4e5662);
         break;
     case SKY_SLEET:
-        cloud(layer, 158, 52, 9, 0x323843);
-        rain(layer, 112, 88, 3, 13, 0x284460);
-        flakes(layer, 124, 96, 3, 0x4e5662);
+        cloud(layer, 160, 58, 116, 0x323843);
+        rain(layer, 118, 94, 3, 13, 0x284460);
+        flakes(layer, 130, 100, 3, 0x4e5662);
         break;
     case SKY_STORM:
-        cloud(layer, 158, 50, 9, 0x2b2a3a);
+        cloud(layer, 160, 56, 116, 0x2b2a3a);
         {
             /* zigzag bolt */
             lv_obj_t *l;
             if (g_npts + 4 <= MAX_PTS) {
                 lv_point_t *pt = &g_pts[g_npts];
-                pt[0].x = 166; pt[0].y = 80;  pt[1].x = 154; pt[1].y = 98;
-                pt[2].x = 166; pt[2].y = 98;  pt[3].x = 152; pt[3].y = 118;
+                pt[0].x = 166; pt[0].y = 88;  pt[1].x = 154; pt[1].y = 104;
+                pt[2].x = 166; pt[2].y = 104; pt[3].x = 152; pt[3].y = 122;
                 l = lv_line_create(layer);
                 lv_line_set_points(l, pt, 4);
                 g_npts += 4;
@@ -224,6 +231,57 @@ void ui_weather_draw(lv_obj_t *layer, const ui_weather *w)
         line(layer, 92, 86, 196, 86, 4, 0x2a343f);
         break;
     default:
+        break;
+    }
+}
+
+void ui_weather_icon(lv_obj_t *p, int cx, int cy, int size, const char *cond, int night)
+{
+    const uint32_t SUN = 0xe0a83a, MOON = 0xc9cfdc, CLOUD = 0xaab2bd, DARK = 0x7d8590,
+                   RAIN = 0x5aa0e0, SNOW = 0xe8eef5, BOLT = 0xf0c040;
+    sky_t sky = sky_of(cond);
+    int w = size, i;
+    if (!strcmp(cond, "clear-night")) night = 1;
+    switch (sky) {
+    case SKY_CLEAR:
+        if (night) { disc(p, cx, cy, w * 32 / 100, MOON); disc(p, cx + w * 17 / 100, cy - w * 10 / 100, w * 28 / 100, 0x000000); }
+        else disc(p, cx, cy, w * 32 / 100, SUN);
+        break;
+    case SKY_PARTLY:
+        if (night) { disc(p, cx + w * 18 / 100, cy - w * 16 / 100, w * 24 / 100, MOON);
+                     disc(p, cx + w * 30 / 100, cy - w * 24 / 100, w * 20 / 100, 0x000000); }
+        else disc(p, cx + w * 18 / 100, cy - w * 16 / 100, w * 26 / 100, SUN);
+        cloud(p, cx - w * 6 / 100, cy + w * 10 / 100, w * 85 / 100, CLOUD);
+        break;
+    case SKY_CLOUDY:
+        cloud(p, cx - w * 12 / 100, cy - w * 10 / 100, w * 70 / 100, DARK);
+        cloud(p, cx + w * 6 / 100, cy + w * 8 / 100, w * 90 / 100, CLOUD);
+        break;
+    case SKY_RAIN: case SKY_POUR: case SKY_SLEET: case SKY_SNOW: case SKY_HAIL: case SKY_STORM:
+        cloud(p, cx, cy - w * 14 / 100, w, sky == SKY_STORM ? DARK : CLOUD);
+        for (i = 0; i < 3; i++) {
+            int x = cx - w * 28 / 100 + i * w * 28 / 100, y = cy + w * 18 / 100;
+            if (sky == SKY_STORM) break;
+            if (sky == SKY_SNOW || sky == SKY_HAIL || (sky == SKY_SLEET && i == 1))
+                disc(p, x, y + 3, w / 12 + 1, SNOW);
+            else
+                rect(p, x - 1, y, 3, w * 22 / 100, 1, RAIN);
+        }
+        if (sky == SKY_STORM) {
+            lv_obj_t *l = lv_label_create(p);
+            lv_label_set_text(l, LV_SYMBOL_CHARGE);
+            lv_obj_set_style_text_color(l, lv_color_hex(BOLT), 0);
+            lv_obj_set_style_text_font(l, &lv_font_montserrat_14, 0);
+            lv_obj_set_pos(l, cx - 6, cy + w * 4 / 100);
+        }
+        break;
+    case SKY_FOG: case SKY_WIND:
+        for (i = 0; i < 3; i++)
+            rect(p, cx - w * 40 / 100 + (i % 2) * w / 8, cy - w * 22 / 100 + i * w * 22 / 100,
+                 w * 70 / 100, 3, 1, sky == SKY_FOG ? DARK : CLOUD);
+        break;
+    default:
+        disc(p, cx, cy, w / 6, DARK);
         break;
     }
 }

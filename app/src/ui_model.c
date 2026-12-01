@@ -97,6 +97,78 @@ int ui_model_set_config(ui_model *m, const char *json, size_t len)
     return n;
 }
 
+static double num_or_nan(const char *js, size_t len, const char *key)
+{
+    double v;
+    return json_get_num(js, len, key, &v) == 0 ? v : NAN;
+}
+
+int ui_model_set_forecast(ui_model *m, const char *json, size_t len)
+{
+    ui_forecast f;
+    const char *arr, *el;
+    size_t alen, pos, ellen;
+    char unit[8];
+    memset(&f, 0, sizeof f);
+    if (json_find(json, len, "days", &arr, &alen) != 'a') return -1;
+    f.fahrenheit = json_get_str(json, len, "unit", unit, sizeof unit) == 0 && strchr(unit, 'F') != NULL;
+    pos = 0;
+    while (f.n_days < UI_FC_DAYS && json_array_next(arr, alen, &pos, &el, &ellen)) {
+        ui_fc_day *d = &f.d[f.n_days];
+        double r;
+        if (json_get_str(el, ellen, "day", d->day, sizeof d->day) != 0) continue;
+        if (json_get_str(el, ellen, "cond", d->cond, sizeof d->cond) != 0) d->cond[0] = 0;
+        d->hi = num_or_nan(el, ellen, "hi");
+        d->lo = num_or_nan(el, ellen, "lo");
+        r = num_or_nan(el, ellen, "rain");
+        d->rain = r == r ? (int)(r + 0.5) : -1;
+        f.n_days++;
+    }
+    if (json_find(json, len, "hours", &arr, &alen) == 'a') {
+        pos = 0;
+        while (f.n_hours < UI_FC_HOURS && json_array_next(arr, alen, &pos, &el, &ellen)) {
+            ui_fc_hour *h = &f.h[f.n_hours];
+            if (json_get_str(el, ellen, "time", h->time, sizeof h->time) != 0) continue;
+            if (json_get_str(el, ellen, "cond", h->cond, sizeof h->cond) != 0) h->cond[0] = 0;
+            h->temp = num_or_nan(el, ellen, "temp");
+            f.n_hours++;
+        }
+    }
+    f.known = 1;
+    m->fc = f;
+    m->version++;
+    return 0;
+}
+
+int ui_model_set_pages(ui_model *m, const char *json, size_t len)
+{
+    size_t pos = 0, ellen, k = 0;
+    const char *el;
+    int n = 0;
+    while (k < len && (json[k] == ' ' || json[k] == '\n' || json[k] == '\r' || json[k] == '\t')) k++;
+    if (k >= len || json[k] != '[') return -1;
+    memset(m->pages, 0, sizeof m->pages);
+    while (n < UI_MAX_PAGES && json_array_next(json, len, &pos, &el, &ellen)) {
+        ui_page *pg = &m->pages[n];
+        const char *arr, *it;
+        size_t alen, ipos = 0, itlen;
+        if (json_get_str(el, ellen, "title", pg->title, sizeof pg->title) != 0) continue;
+        if (json_get_str(el, ellen, "id", pg->id, sizeof pg->id) != 0) pg->id[0] = 0;
+        if (json_find(el, ellen, "items", &arr, &alen) == 'a') {
+            while (pg->n < UI_PAGE_ITEMS && json_array_next(arr, alen, &ipos, &it, &itlen)) {
+                ui_page_item *x = &pg->it[pg->n];
+                if (json_get_str(it, itlen, "label", x->label, sizeof x->label) != 0) continue;
+                if (json_get_str(it, itlen, "value", x->value, sizeof x->value) != 0) x->value[0] = 0;
+                pg->n++;
+            }
+        }
+        n++;
+    }
+    m->n_pages = n;
+    m->version++;
+    return 0;
+}
+
 int ui_model_set_state(ui_model *m, const char *entity_id, const char *json, size_t len)
 {
     int i;
