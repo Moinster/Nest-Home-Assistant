@@ -77,6 +77,7 @@ int ui_model_set_config(ui_model *m, const char *json, size_t len)
         ui_entity *e = &m->e[n];
         char t[24];
         if (json_get_str(el, ellen, "id", e->id, sizeof e->id) != 0 || !strchr(e->id, '.')) continue;
+        if (json_get_str(el, ellen, "room", e->room, sizeof e->room) != 0) e->room[0] = 0;
         if (json_get_str(el, ellen, "name", e->name, sizeof e->name) != 0)
             snprintf(e->name, sizeof e->name, "%s", strchr(e->id, '.') + 1);
         e->type = json_get_str(el, ellen, "type", t, sizeof t) == 0 ? type_from_str(t) : type_from_id(e->id);
@@ -224,6 +225,12 @@ int ui_cmd_set_level(const ui_entity *e, int level, char *out, size_t cap)
     if (level < 0) level = 0;
     if (level > 100) level = 100;
     return cmd(e, "set_level", level, out, cap);
+}
+
+int ui_cmd_set_on(const ui_entity *e, int on, char *out, size_t cap)
+{
+    if (e->type == ENT_OTHER || e->type == ENT_SCENE) return -1;
+    return cmd(e, on ? "turn_on" : "turn_off", -1, out, cap);
 }
 
 const char *ui_entity_state_text(const ui_entity *e, char *buf, size_t cap)

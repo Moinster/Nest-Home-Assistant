@@ -287,6 +287,24 @@ static int screenshots(const char *dir)
         ui_force(UI_ABOUT, last); rc |= shot(dir, "30-settings-about");
         websetup_close();
     }
+    {
+        /* Rooms: lights sharing a room become one stop (after forecast, calendar, glance). */
+        static const char rooms[] =
+            "[{\"id\":\"light.kitchen_lights\",\"name\":\"Ceiling\",\"room\":\"Kitchen\"},"
+            "{\"id\":\"light.kitchen_table\",\"name\":\"Table Chandelier\",\"room\":\"Kitchen\"},"
+            "{\"id\":\"light.kitchen_island\",\"name\":\"Island Pendants\",\"room\":\"Kitchen\"},"
+            "{\"id\":\"switch.fan\",\"name\":\"Fan\"}]";
+        static const char on70[] = "{\"state\":\"on\",\"level\":70}";
+        static const char on40[] = "{\"state\":\"on\",\"level\":40}";
+        static const char off[] = "{\"state\":\"off\",\"level\":0}";
+        ui_model_set_config(&g_model, rooms, strlen(rooms));
+        ui_model_set_state(&g_model, "light.kitchen_lights", on70, strlen(on70));
+        ui_model_set_state(&g_model, "light.kitchen_table", on40, strlen(on40));
+        ui_model_set_state(&g_model, "light.kitchen_island", off, strlen(off));
+        ui_service();
+        ui_force(UI_BROWSE, 3); rc |= shot(dir, "31-room");
+        ui_force(UI_ROOM, 3);   rc |= shot(dir, "32-room-list");
+    }
     LOGI("screenshots written to %s (%s)", dir, rc ? "with errors" : "ok");
     return rc;
 }

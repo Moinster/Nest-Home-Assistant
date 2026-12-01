@@ -34,6 +34,15 @@ blueprint:
                 - media_player
                 - scene
                 - script
+    rooms:
+      name: Rooms (optional)
+      description: >
+        Each room gets one stop on the ring; click it to pick any of its lights. All lights
+        in these areas are included (light groups are skipped, so nothing shows twice).
+      default: []
+      selector:
+        area:
+          multiple: true
     weather_entity:
       name: Weather
       description: Shown in the background of the Nest's home screen (e.g. weather.forecast_home).
@@ -71,6 +80,25 @@ trigger_variables:
 
 variables:
   ents: !input entities
+  rooms: !input rooms
+  # Every light in the picked rooms, as [{id, name (without the room prefix), room}].
+  room_items: >-
+    {% set ns = namespace(l=[], items=[]) %}
+    {% for a in rooms %}
+      {% set an = area_name(a) %}
+      {% for e in area_entities(a) | select('match', 'light\\.') | list %}
+        {% if state_attr(e, 'entity_id') is none and e not in ns.l and e not in ents %}
+          {% set ns.l = ns.l + [e] %}
+          {% set fn = state_attr(e, 'friendly_name') or e %}
+          {% set nm = fn[an | length:] | trim if fn.lower().startswith(an.lower() ~ ' ') else fn %}
+          {% set ns.items = ns.items + [{'id': e, 'name': nm, 'room': an}] %}
+        {% endif %}
+      {% endfor %}
+    {% endfor %}
+    {{ ns.items }}
+  room_lights: "{{ room_items | map(attribute='id') | list }}"
+  # Everything the Nest may show and control: picked entities + lights in picked rooms.
+  allowed: "{{ ents + room_lights }}"
   wx: !input weather_entity
   cals: !input calendars
   glance: !input glance_entities
@@ -103,10 +131,21 @@ triggers:
   - trigger: time_pattern
     minutes: "/30"
     id: weather
+  # Lights in the picked rooms: their entity_ids come from the areas at run time, so a
+  # static state trigger can't list them. The condition below drops every other event
+  # before the automation runs.
+  - trigger: event
+    event_type: state_changed
+    id: room_state
   # Calendar + glance screens: refreshed every 5 minutes.
   - trigger: time_pattern
     minutes: "/5"
     id: pages
+
+conditions:
+  - condition: template
+    value_template: >-
+      {{ trigger.id != 'room_state' or trigger.event.data.entity_id in room_lights }}
 
 actions:
   - choose:
@@ -124,16 +163,16 @@ actions:
                 {% for e in ents %}
                 {% set ns.l = ns.l + [{'id': e, 'name': state_attr(e, 'friendly_name') or e}] %}
                 {% endfor %}
-                {{ ns.l | to_json }}
+                {{ (ns.l + room_items) | to_json }}
 
-      # Command from the ring. Only entities picked above are accepted.
+      # Command from the ring. Only picked entities and lights in picked rooms are accepted.
       - conditions:
           - condition: trigger
             id: cmd
           - condition: template
             value_template: >-
               {{ trigger.payload_json is defined and trigger.payload_json.entity_id is defined
-                 and trigger.payload_json.entity_id in ents }}
+                 and trigger.payload_json.entity_id in allowed }}
         sequence:
           - variables:
               eid: "{{ trigger.payload_json.entity_id }}"
@@ -149,6 +188,11 @@ actions:
               - conditions: "{{ act == 'toggle' }}"
                 sequence:
                   - action: homeassistant.toggle
+                    target:
+                      entity_id: "{{ eid }}"
+              - conditions: "{{ act in ['turn_on', 'turn_off'] }}"
+                sequence:
+                  - action: "homeassistant.{{ act }}"
                     target:
                       entity_id: "{{ eid }}"
               - conditions: "{{ act == 'activate' and dom in ['scene', 'script'] }}"
@@ -177,9 +221,13 @@ actions:
         id:
           - announce
           - state
+          - room_state
     then:
       - repeat:
-          for_each: "{{ ents if trigger.id == 'announce' else [trigger.entity_id] }}"
+          for_each: >-
+            {{ allowed if trigger.id == 'announce'
+               else [trigger.event.data.entity_id] if trigger.id == 'room_state'
+               else [trigger.entity_id] }}
           sequence:
             - action: mqtt.publish
               data:

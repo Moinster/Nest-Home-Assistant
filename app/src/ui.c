@@ -48,6 +48,9 @@ static struct {
     lv_obj_t *ent, *e_arc, *e_icon, *e_name, *e_state, *e_level, *e_pos, *e_hint;
     lv_obj_t *fcv, *pgv;      /* forecast and list (calendar/glance) views, rebuilt on draw */
     lv_obj_t *setv;           /* settings cover / list / Wi-Fi / about, rebuilt on draw */
+    lv_obj_t *roomv;          /* room cover / list, rebuilt on draw */
+    int focus;                /* entity opened from a room list, -1 if none */
+    int room_row;             /* 0 = "All lights", k = k-th light of the room */
     settings *set;
     void (*set_changed)(const settings *s);
     int set_row, wifi_pin;
@@ -56,10 +59,11 @@ static struct {
 } U;
 
 static void show(ui_mode m);
+static void push_cmd(const char *json);
 
 /* The ring steps through "slots": forecast, info pages, then the HA entities.
  * Slots without data are skipped. */
-typedef enum { SL_FORECAST = 0, SL_PAGE, SL_ENTITY, SL_SETTINGS } slot_kind;
+typedef enum { SL_FORECAST = 0, SL_PAGE, SL_ENTITY, SL_ROOM, SL_SETTINGS } slot_kind;
 typedef struct { slot_kind k; int i; } slot_t;
 #define MAX_SLOTS (2 + UI_MAX_PAGES + UI_MAX_ENTITIES)
 
@@ -73,7 +77,14 @@ static int build_slots(slot_t *out)
     if (U.model->fc.known && U.model->fc.n_days > 0) { out[n].k = SL_FORECAST; out[n].i = 0; n++; }
     for (i = 0; i < U.model->n_pages; i++)
         if (U.model->pages[i].n > 0) { out[n].k = SL_PAGE; out[n].i = i; n++; }
-    for (i = 0; i < U.model->n; i++) { out[n].k = SL_ENTITY; out[n].i = i; n++; }
+    for (i = 0; i < U.model->n; i++) {
+        const ui_entity *e = &U.model->e[i];
+        int j, seen = 0;
+        if (!e->room[0]) { out[n].k = SL_ENTITY; out[n].i = i; n++; continue; }
+        /* One Room stop per room, where its first light appears in the list. */
+        for (j = 0; j < i && !seen; j++) seen = !strcmp(U.model->e[j].room, e->room);
+        if (!seen) { out[n].k = SL_ROOM; out[n].i = i; n++; }
+    }
     if (U.set) { out[n].k = SL_SETTINGS; out[n].i = 0; n++; }
     return n;
 }
@@ -95,6 +106,7 @@ static slot_t slot_at(int sel)
 static const ui_entity *cur_entity(void)
 {
     slot_t s = slot_at(U.sel);
+    if (U.focus >= 0 && U.model && U.focus < U.model->n) return &U.model->e[U.focus];
     return s.k == SL_ENTITY && s.i >= 0 && U.model ? &U.model->e[s.i] : NULL;
 }
 
@@ -202,6 +214,7 @@ static void build(void)
     U.fcv = page();
     U.pgv = page();
     U.setv = page();
+    U.roomv = page();
 }
 
 /* ---- drawing ---- */
@@ -329,7 +342,7 @@ static lv_color_t color_for(ent_type t)
 static void draw_entity(void)
 {
     const ui_entity *e;
-    char st[32], pos[16], lv[8];
+    char st[32], pos[48], lv[8];
     int adjust = U.mode == UI_ADJUST, has_level, level;
     lv_color_t col;
 
@@ -360,7 +373,13 @@ static void draw_entity(void)
         lv_label_set_text(U.e_hint, e->type == ENT_SCENE ? "Click: run" :
                                     e->type == ENT_OTHER ? "" : "Click: on / off");
     }
-    snprintf(pos, sizeof pos, "%d / %d", U.sel + 1, slot_count());
+    if (U.focus >= 0) {
+        int i, n = 0;
+        for (i = 0; i < U.model->n; i++) n += !strcmp(U.model->e[i].room, e->room);
+        snprintf(pos, sizeof pos, "%s  %d / %d", e->room, U.room_row, n);
+    } else {
+        snprintf(pos, sizeof pos, "%d / %d", U.sel + 1, slot_count());
+    }
     lv_label_set_text(U.e_pos, pos);
 }
 
@@ -688,6 +707,142 @@ ui_action ui_take_action(void)
     return a;
 }
 
+/* ---- rooms ---- */
+
+/* Members of the room of the selected slot: fills idx[] (max UI_MAX_ENTITIES), returns n. */
+static int room_members(int *idx, int *on)
+{
+    slot_t s = slot_at(U.sel);
+    const char *room;
+    int i, n = 0;
+    if (on) *on = 0;
+    if (s.k != SL_ROOM || !U.model) return 0;
+    room = U.model->e[s.i].room;
+    for (i = 0; i < U.model->n; i++) {
+        if (strcmp(U.model->e[i].room, room)) continue;
+        idx[n++] = i;
+        if (on && U.model->e[i].on) (*on)++;
+    }
+    return n;
+}
+
+static void draw_room_cover(void)
+{
+    int idx[UI_MAX_ENTITIES], on, n = room_members(idx, &on);
+    char buf[48];
+    lv_obj_t *arc;
+    lv_obj_clean(U.roomv);
+    arc = ring_arc(U.roomv, 296, 10);
+    lv_obj_set_style_arc_color(arc, on ? C_LIGHT : C_DIM, LV_PART_INDICATOR);
+    lv_arc_set_value(arc, n ? on * 100 / n : 0);
+    at(U.roomv, &lv_font_montserrat_28, on ? C_LIGHT : C_DIM, 0, -70, LV_SYMBOL_HOME);
+    at(U.roomv, &lv_font_montserrat_28, C_TEXT, 0, -22, n ? U.model->e[idx[0]].room : "");
+    if (on == 0) snprintf(buf, sizeof buf, "All off");
+    else if (on == n) snprintf(buf, sizeof buf, "All on");
+    else snprintf(buf, sizeof buf, "%d of %d on", on, n);
+    at(U.roomv, &lv_font_montserrat_20, C_DIM, 0, 18, buf);
+    at(U.roomv, &lv_font_montserrat_14, C_DIM, 0, 74, "Click to open");
+    snprintf(buf, sizeof buf, "%d / %d", U.sel + 1, slot_count());
+    at(U.roomv, &lv_font_montserrat_14, C_DIM, 0, 122, buf);
+}
+
+static void draw_room_list(void)
+{
+    int idx[UI_MAX_ENTITIES], on, n = room_members(idx, &on), i;
+    char st[32];
+    lv_obj_clean(U.roomv);
+    if (!n) return;
+    at(U.roomv, &lv_font_montserrat_14, C_DIM, 0, -126, U.model->e[idx[0]].room);
+    if (U.room_row > n) U.room_row = n;
+    for (i = -2; i <= 2; i++) {
+        int r = U.room_row + i, y = i * 40, sel = i == 0;
+        const char *name, *val;
+        lv_obj_t *l, *v;
+        if (r < 0 || r > n) continue;
+        if (sel) {
+            lv_obj_t *pill = lv_obj_create(U.roomv);
+            lv_obj_remove_style_all(pill);
+            lv_obj_set_size(pill, 260, 36);
+            lv_obj_align(pill, LV_ALIGN_CENTER, 0, y);
+            lv_obj_set_style_radius(pill, 18, 0);
+            lv_obj_set_style_bg_color(pill, lv_color_hex(0x2a2f38), 0);
+            lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
+        }
+        if (r == 0) { name = "All lights"; val = on ? "Turn off" : "Turn on"; }
+        else {
+            const ui_entity *x = &U.model->e[idx[r - 1]];
+            name = x->name;
+            /* Compact: "70%", "On" or "Off", so names get the room. */
+            if (x->known && x->on && x->level > 0 && x->type == ENT_LIGHT) snprintf(st, sizeof st, "%d%%", x->level);
+            else if (x->known) snprintf(st, sizeof st, "%s", x->on ? "On" : "Off");
+            else snprintf(st, sizeof st, "...");
+            val = st;
+        }
+        l = at(U.roomv, &lv_font_montserrat_20, sel ? C_TEXT : C_DIM, 0, y, name);
+        lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_LEFT, 0);
+        lv_obj_set_size(l, 175, lv_font_get_line_height(&lv_font_montserrat_20));
+        lv_obj_align(l, LV_ALIGN_CENTER, -32, y);
+        v = at(U.roomv, &lv_font_montserrat_20,
+               r > 0 && U.model->e[idx[r - 1]].on ? C_LIGHT : sel ? C_TEXT : C_DIM, 0, y, val);
+        lv_obj_set_style_text_align(v, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_set_size(v, r == 0 ? 100 : 60, lv_font_get_line_height(&lv_font_montserrat_20));
+        lv_obj_align(v, LV_ALIGN_CENTER, r == 0 ? 70 : 90, y);
+    }
+    at(U.roomv, &lv_font_montserrat_14, C_DIM, 0, 118, "Hold to go back");
+}
+
+/* "All lights": everything off if any light is on, otherwise everything on. */
+static void room_all(void)
+{
+    int idx[UI_MAX_ENTITIES], on, n = room_members(idx, &on), i;
+    char buf[192];
+    for (i = 0; i < n; i++) {
+        const ui_entity *e = &U.model->e[idx[i]];
+        if (on ? !e->on : e->on) continue;
+        if (ui_cmd_set_on(e, !on, buf, sizeof buf) > 0) push_cmd(buf);
+    }
+}
+
+static void room_input(const input_event *ev)
+{
+    int idx[UI_MAX_ENTITIES], n = room_members(idx, NULL);
+    char buf[192];
+    const ui_entity *e;
+    if (U.mode == UI_ROOM) {
+        if (ev->type == EV_ROTATE) {
+            U.room_row += ev->value > 0 ? 1 : -1;
+            if (U.room_row < 0) U.room_row = 0;
+            if (U.room_row > n) U.room_row = n;
+            show(UI_ROOM);
+        } else if (ev->type == EV_CLICK) {
+            if (U.room_row == 0) { room_all(); show(UI_ROOM); }
+            else { U.focus = idx[U.room_row - 1]; show(UI_ROOM_ENT); }
+        } else if (ev->type == EV_LONG_PRESS) {
+            show(UI_BROWSE);
+        }
+        return;
+    }
+    /* UI_ROOM_ENT: one light of the room, like a device stop. */
+    if (ev->type == EV_ROTATE) {
+        U.room_row += ev->value > 0 ? 1 : -1;
+        if (U.room_row < 1) U.room_row = n;
+        if (U.room_row > n) U.room_row = 1;
+        U.focus = idx[U.room_row - 1];
+        show(UI_ROOM_ENT);
+    } else if (ev->type == EV_CLICK && (e = cur_entity())) {
+        if (ui_cmd_toggle(e, buf, sizeof buf) > 0) push_cmd(buf);
+        if (ui_entity_has_level(e)) {
+            U.adj_level = e->on ? 0 : (e->level > 0 ? e->level : 100);
+            U.adj_dirty = 0;
+            show(UI_ADJUST);
+        }
+    } else if (ev->type == EV_LONG_PRESS) {
+        U.focus = -1;
+        show(UI_ROOM);
+    }
+}
+
 /* Show the view for the selected slot. */
 static void draw_slot(void)
 {
@@ -696,11 +851,17 @@ static void draw_slot(void)
     lv_obj_add_flag(U.fcv, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(U.pgv, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(U.setv, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(U.roomv, LV_OBJ_FLAG_HIDDEN);
     if (s.i < 0) return;
+    if (s.k == SL_ROOM && U.focus < 0) {
+        lv_obj_clear_flag(U.roomv, LV_OBJ_FLAG_HIDDEN);
+        if (U.mode == UI_ROOM) draw_room_list(); else draw_room_cover();
+        return;
+    }
     if (s.k == SL_SETTINGS) { lv_obj_clear_flag(U.setv, LV_OBJ_FLAG_HIDDEN); draw_settings(); return; }
     if (s.k == SL_FORECAST) { lv_obj_clear_flag(U.fcv, LV_OBJ_FLAG_HIDDEN); draw_forecast(); }
     else if (s.k == SL_PAGE) { lv_obj_clear_flag(U.pgv, LV_OBJ_FLAG_HIDDEN); draw_page(s.i); }
-    else { lv_obj_clear_flag(U.ent, LV_OBJ_FLAG_HIDDEN); draw_entity(); }
+    else { lv_obj_clear_flag(U.ent, LV_OBJ_FLAG_HIDDEN); draw_entity(); }   /* incl. a room's light */
 }
 
 static void show(ui_mode m)
@@ -710,6 +871,9 @@ static void show(ui_mode m)
     if (U.sel >= n) U.sel = n ? n - 1 : 0;
     if (m == UI_ADJUST && !cur_entity()) m = UI_BROWSE;
     if (m >= UI_SETTINGS && slot_at(U.sel).k != SL_SETTINGS) m = UI_BROWSE;
+    if ((m == UI_ROOM || m == UI_ROOM_ENT) && slot_at(U.sel).k != SL_ROOM) m = UI_BROWSE;
+    if (m == UI_ROOM_ENT && U.focus < 0) m = UI_ROOM;
+    if (m != UI_ROOM_ENT && m != UI_ADJUST) U.focus = -1;   /* leaving a room's light */
     if (U.mode == UI_WIFI && m != UI_WIFI) wifi_open(0);   /* leaving Wi-Fi closes the setup page */
     U.mode = m;
     if (m == UI_HOME) {
@@ -718,6 +882,7 @@ static void show(ui_mode m)
         lv_obj_add_flag(U.fcv, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(U.pgv, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(U.setv, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(U.roomv, LV_OBJ_FLAG_HIDDEN);
         draw_home();
     } else {
         lv_obj_add_flag(U.home, LV_OBJ_FLAG_HIDDEN);
@@ -784,6 +949,7 @@ void ui_on_input(const input_event *ev)
     if (wake()) return; /* screen was off: this input only wakes it */
 
     if (U.mode >= UI_SETTINGS) { settings_input(ev); return; }
+    if (U.mode == UI_ROOM || U.mode == UI_ROOM_ENT) { room_input(ev); return; }
 
     switch (U.mode) {
     case UI_HOME:
@@ -796,6 +962,7 @@ void ui_on_input(const input_event *ev)
             draw_slot();
         } else if (ev->type == EV_CLICK) {
             if (slot_at(U.sel).k == SL_SETTINGS) { U.set_row = 0; show(UI_SETTINGS); break; }
+            if (slot_at(U.sel).k == SL_ROOM) { U.room_row = 0; U.focus = -1; show(UI_ROOM); break; }
             if (!(e = cur_entity())) break;      /* forecast / lists: nothing to toggle */
             if (ui_cmd_toggle(e, buf, sizeof buf) > 0) push_cmd(buf);
             if (ui_entity_has_level(e)) {
@@ -822,7 +989,7 @@ void ui_on_input(const input_event *ev)
             draw_entity();
         } else if (ev->type == EV_LONG_PRESS) {
             if (U.adj_dirty) send_level();
-            show(UI_BROWSE);
+            show(U.focus >= 0 ? UI_ROOM_ENT : UI_BROWSE);
         }
         break;
     default:            /* settings modes are handled above */
@@ -838,6 +1005,7 @@ int ui_open(const char *display, int fahrenheit)
     lv_init();
     if (disp_open(display) != 0) return -1;
     U.fahrenheit = fahrenheit;
+    U.focus = -1;
     U.sensors.temperature_c = U.sensors.humidity_pct = U.sensors.illuminance_lx = NAN;
     U.sensors.occupancy = -1;
     build();
@@ -874,7 +1042,7 @@ void ui_service(void)
         U.model_ver = U.model->version;
         if (U.mode != UI_HOME) {
             if (slot_count() == 0) show(UI_HOME);
-            else if (U.mode == UI_BROWSE) show(UI_BROWSE);
+            else if (U.mode == UI_BROWSE || U.mode == UI_ROOM || U.mode == UI_ROOM_ENT) show(U.mode);
         } else {
             draw_home();
         }
@@ -883,7 +1051,7 @@ void ui_service(void)
 
     if (U.mode == UI_ADJUST) {
         if (U.adj_dirty && now - U.adj_last_send_ms >= LEVEL_SEND_MS) send_level();
-        if (idle > ADJUST_IDLE_MS) { if (U.adj_dirty) send_level(); show(UI_BROWSE); }
+        if (idle > ADJUST_IDLE_MS) { if (U.adj_dirty) send_level(); show(U.focus >= 0 ? UI_ROOM_ENT : UI_BROWSE); }
     }
     if (U.mode == UI_WIFI && now - U.wifi_drawn_ms > 3000) draw_wifi();   /* status / message */
     if (U.mode != UI_HOME && idle > (U.mode == UI_WIFI ? IDLE_WIFI_MS : IDLE_HOME_MS)) show(UI_HOME);
