@@ -1,7 +1,7 @@
 # Backplate ↔ display serial protocol (Nest Gen 2)
 
 Status 2026-12-01: **confirmed byte by byte.** We took a 4-minute raw capture on 24 V AC
-power (see "Capture 2026-12-01" below): 584 frames, **all CRCs valid**, and every sensor
+power (see "Capture 2026-12-01" below): 633 frames (567 backplate→display, 66 display→backplate), **all CRCs valid**, and every sensor
 field matches the value `nlclient` logged for the same frame. Device: display on
 Backplate-2.7, backplate firmware "TFE (BP_D2)" 4.2.8, bootloader (BSL) 3.1. Serial numbers
 are redacted. The startup/identify exchange (00ff, 008f, 009x) wasn't in this capture;
@@ -163,9 +163,13 @@ display (USB VBUS off), and the battery charges slowly (3.806 → 3.813 V in 2.5
 
 ## Next steps
 
-1. Implement `backend_nest.c`: frame parser + CRC-XMODEM, the startup sequence above,
-   the 30 s 0083/00a2/00a3 cycle, and decoding of 0002/000a/0007/0005/000b/000c.
-   Never send 0082 or 0091–0093.
+1. ~~Implement `backend_nest.c`~~ **Done (step 4c):** `app/src/bp_proto.c` (framing, CRC,
+   decoding, and a hard refusal to encode 0082/0091–0093) plus the link logic in
+   `app/src/backend_nest.c` (reset → wire-table echo → 0083 + identify; 0083 + 00a2 every
+   30 s; 00a3 after each 002f; reset after 90 s of silence). Tested on the PC with
+   `scripts/test.sh`: protocol unit tests against the capture fixtures in
+   `app/tests/fixtures/`, and a pseudo-terminal "fake backplate" replaying the capture.
+   `--backplate /dev/ttyO2` enables it; it refuses to open the port while nlclient runs.
 2. Optional second capture across a backplate reset (re-seat the display) to record the
    identify exchange and the 0004/0009 wire tables byte by byte.
 3. Taking over ttyO2 needs nlclient stopped/unmonitored. That's a separate decision
