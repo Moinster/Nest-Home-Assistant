@@ -1,72 +1,131 @@
 # Nest HA
 
-Turn a Nest Learning Thermostat **Gen 2 (model 02A)** into a Home Assistant
-sensor + control hub ("Nest HA Hub").
+Give a **Nest Learning Thermostat (2nd gen, model 02A)** a second life as a Home Assistant
+wall display and controller: its own screen UI, the ring as a physical knob for your
+lights and speakers, and the backplate's sensors reported to HA. No Google cloud.
 
-- Reports temperature, humidity, motion/occupancy and light level to HA.
-- Uses the round display, rotary ring and click as a physical controller for HA
-  (lights, scenes, volume, ...).
+| Home + weather | Forecast | Calendar | A light | Brightness |
+|---|---|---|---|---|
+| ![](docs/screenshots/ui/13-weather-rain.png) | ![](docs/screenshots/ui/20-forecast.png) | ![](docs/screenshots/ui/21-calendar.png) | ![](docs/screenshots/ui/03-light-on.png) | ![](docs/screenshots/ui/05-light-adjust.png) |
 
-Hardware: the display unit stays on its **stock Nest backplate, powered by a 24 V AC
-transformer on Rh/Rc + C**. Keeping the backplate powered does two things:
+*(Screens from the PC simulator. The same app has run on the real Nest; see Status.)*
 
-- it keeps the Nest running full time so it can control things around the house through HA;
-- it keeps the backplate's sensors available (SHT20 temperature/humidity behind the
-  backplate's STM32, plus proximity and ambient light, which also appear to come through
-  the backplate), so the Nest doubles as an HA temperature/humidity sensor.
+## Built on NoLongerEvil
 
-The display talks to the backplate over a UART (`/dev/ttyO2`, 115200 baud); see
-[docs/device-inventory.md](docs/device-inventory.md). Micro-USB is only used for bench
-work and flashing. A custom **ESP32 "smart base"** that replaces the backplate is parked
-as a later option ([docs/04-smart-base.md](docs/04-smart-base.md)).
+This project stands on the shoulders of **[NoLongerEvil](https://github.com/codykociemba/NoLongerEvil-Thermostat)**
+by Cody Kociemba and contributors. It revives Nest thermostats that Google stopped
+supporting: a custom bootloader and kernel flashed over the OMAP USB boot interface, root
+SSH access, and a self-hosted replacement for the Nest cloud. Its Home Assistant side,
+**[NoLongerEvil-HomeAssistant](https://github.com/codykociemba/NoLongerEvil-HomeAssistant)**,
+brings the flashed Nest into HA as a thermostat. Without that work, none of this would be
+possible. Thank you!
 
-Built on top of [NoLongerEvil](https://github.com/codykociemba/NoLongerEvil-Thermostat)
-(custom x-loader / U-Boot / kernel flashed over the OMAP USB boot interface).
+We flash NoLongerEvil first, then (step by step, and reversibly) replace the Nest's own
+app with ours.
+
+## What it does
+
+- **Screen UI** on the round 320×320 display ([LVGL](https://lvgl.io)), driven by the ring
+  and click:
+  - **Home:** clock, room temperature and humidity, with a dark weather backdrop (sun,
+    clouds, rain, snow, night sky...) and today's outdoor temperature and high/low.
+  - **Forecast:** the next hours and days.
+  - **Calendar:** upcoming events from your HA calendars.
+  - **Glance:** any HA entities as name + value (lights on, alarm armed, trash day...).
+  - **Devices:** your HA lights, switches, fans, speakers and scenes, one per screen.
+    Turn to choose, click to toggle, turn again to set brightness or volume, hold to go back.
+  - **Settings:** Wi-Fi, brightness, ring click, units, ring speed, screen timeout, about,
+    restart.
+  - Dims when idle and wakes when someone walks up (proximity) or touches the ring.
+- **Sensors to HA** over MQTT with auto-discovery: temperature, humidity and occupancy
+  from the backplate, and the ring itself as an event entity.
+- **A Home Assistant blueprint** ([`ha/blueprints/nest_ha_screen.yaml`](ha/blueprints/nest_ha_screen.yaml))
+  where you pick the entities, weather, calendars and glance items. It feeds the screen and
+  carries out the ring's commands, **only for the entities you picked**.
+
+## Hardware
+
+- Nest Learning Thermostat **Gen 2** (TI OMAP3630, 64 MB RAM, Linux 2.6.37) on its
+  **stock backplate**, powered by a **24 V AC transformer on Rh/Rc + C**. The backplate
+  powers the display and keeps the battery charged.
+- The backplate's microcontroller provides the **SHT20 temperature/humidity**, PIR,
+  proximity and ambient light readings over a serial link (`/dev/ttyO2`, 115200 baud). We
+  decoded that protocol and wrote our own driver:
+  [docs/backplate-protocol.md](docs/backplate-protocol.md).
+- No HVAC wiring is needed. Optional later: an **ESP32 "smart base"** to replace the
+  backplate ([docs/04-smart-base.md](docs/04-smart-base.md), parked).
 
 ## Status
 
-See [docs/PLAN.md](docs/PLAN.md) for the roadmap and current status.
-
 | Step | What | Status |
 |---|---|---|
-| 1 | Bench test: does the backplate work on USB power only? | **Waiting on Brian** ([guide](docs/01-bench-test.md)) |
-| 2 | Set up flashing (Ubuntu live USB, or WSL + usbipd) | Guide ready ([guide](docs/02-flashing.md)) |
-| 3 | Flash NoLongerEvil, confirm Wi-Fi + SSH | **Done** (2026-11-29): flashed, on Wi-Fi, SSH key login works |
-| 4a | On-device inventory over SSH | **Done** ([device-inventory.md](docs/device-inventory.md)) |
-| 4b | Decode the backplate serial protocol | **Done** (2026-12-01): confirmed from a raw capture ([backplate-protocol.md](docs/backplate-protocol.md)) |
-| 4c | Backplate driver on the Nest | **Tested on the device** (2026-12-01): temperature, humidity, occupancy and ring events reached HA |
-| 4d | Screen UI (LVGL): home + HA entity carousel, ring control | Built and tested on the PC with screenshots ([ui.md](docs/ui.md)); HA blueprint written, not imported yet. Not run on the Nest yet |
-| 4 | Cross toolchain + custom app (sensors, MQTT, then UI) | Toolchain ready; app builds for ARM and works in sim mode ([guide](docs/03-toolchain.md)) |
-| 4e | ESP32 smart base: map 20-pin connector, parts, ESPHome | Parked (stock backplate on 24 V AC chosen 2026-11-28) |
-| 5 | HA side: MQTT broker, entities, dashboards, automations | Mosquitto + MQTT integration set up; sim app verified end-to-end in HA (2026-11-27) |
+| 1-3 | Flash NoLongerEvil, Wi-Fi + SSH | **Done** ([flashing guide](docs/02-flashing.md)) |
+| 4a | Inventory of the device over SSH | **Done** ([device-inventory.md](docs/device-inventory.md)) |
+| 4b | Decode the backplate serial protocol | **Done**, confirmed byte by byte from a capture ([backplate-protocol.md](docs/backplate-protocol.md)) |
+| 4c | Backplate driver | **Works on the Nest**: temperature, humidity, occupancy and ring events in HA |
+| 4d | Screen UI + HA blueprint | **Works on the Nest** (first run 2026-12-01): home screen, weather, ring control of HA lights ([ui.md](docs/ui.md)) |
+| 4f | Ring speed + click sound, Settings + Wi-Fi setup page | Built and tested on the PC, in review; next on-device run |
+| 5 | Run our app at boot instead of the Nest's own | Next: today the app runs in test sessions, and a reboot brings the Nest's app back |
+| 4e | ESP32 smart base | Parked |
+
+Roadmap and decisions: [docs/PLAN.md](docs/PLAN.md).
+
+## Getting started
+
+1. **Flash NoLongerEvil** and get SSH: [docs/02-flashing.md](docs/02-flashing.md)
+   (follow the NoLongerEvil project for the flashing itself).
+2. **Build** (on the PC, no native compiler needed; everything runs in Docker with the
+   same 2008 ARM toolchain NoLongerEvil uses): [docs/03-toolchain.md](docs/03-toolchain.md)
+
+   ```bash
+   ./scripts/test.sh         # PC build, unit tests, and screenshots of every screen
+   ./scripts/build-arm.sh    # app/build-arm/nest-ha for the Nest
+   ```
+
+3. **Home Assistant:** an MQTT broker (Mosquitto app) and the MQTT integration, then import
+   the blueprint and pick your entities: [docs/ui.md](docs/ui.md).
+4. **On the Nest:** see "Safety" below before running anything.
+   [docs/ui.md](docs/ui.md) and [docs/backplate-protocol.md](docs/backplate-protocol.md)
+   describe the options (`--backend nest --backplate /dev/ttyO2 --display fb`).
+
+You can try the whole UI on the PC without a Nest: `--backend sim --display sim`, or
+`--screenshots DIR` to render every screen to PNG.
+
+## Safety
+
+- **Relays:** our backplate driver can never send the relay (HVAC switching) or backplate
+  firmware-update commands. They're blocked in code and covered by tests.
+- **The Nest's own app** (nlclient) owns the screen and the backplate port. Our app refuses
+  to open the port while nlclient runs. To test, we first tell `monit` to stop watching
+  nlclient, then stop it. If monit restarted it 5 times, the Nest's recovery script would
+  run, and that **can factory-reset the device**. A reboot brings the Nest's app back.
+- `/media/scratch` on the Nest is wiped at every boot; settings live in `/media/data`.
+- The Nest's 2008 C library has broken floating-point helpers (`strtod`, `lrint`,
+  `isnan`); the app avoids them. Details in the commit history and docs.
 
 ## Layout
 
 ```
-docs/          Plan, hardware notes, step-by-step guides
-app/           nest-ha: the on-device Linux app (C; only dependency is vendored LVGL)
-ha/           Home Assistant blueprint for the screen UI
-  src/           main loop, minimal MQTT client, HA discovery, sensor backends
-stand/         Parametric OpenSCAD desk stand + sensor base (draft, needs measurements)
-esphome/       ESPHome config for the ESP32 smart base
-toolchain/     Docker image with the same ARM toolchain NoLongerEvil uses
-scripts/       Helper scripts (build, deploy over SSH)
+app/           nest-ha: the on-device app (C, gnu99; only dependency is vendored LVGL)
+  src/           main loop, MQTT client, HA discovery, backplate driver, UI, settings
+  tests/         unit and scripted UI tests (run with scripts/test.sh)
+  third_party/   LVGL v8.3.11 (MIT)
+ha/            Home Assistant blueprint for the screen
+docs/          Plan, hardware notes, protocol, UI, guides, screenshots
+toolchain/     Docker image with the ARM toolchain
+scripts/       Build, test and deploy helpers
+esphome/       ESPHome config for the (parked) ESP32 smart base
+stand/         OpenSCAD desk stand (draft)
 ```
 
-## Quick start (development on the PC)
+## Credits
 
-The app has a `sim` backend that fakes sensors, so the MQTT/HA side can be built and
-tested before the thermostat is ever flashed:
+- [NoLongerEvil](https://github.com/codykociemba/NoLongerEvil-Thermostat) and
+  [NoLongerEvil-HomeAssistant](https://github.com/codykociemba/NoLongerEvil-HomeAssistant):
+  the foundation this project builds on.
+- [LVGL](https://lvgl.io) (MIT): the graphics library behind the screen UI.
+- The [Exploitee.rs wiki](https://wiki.exploitee.rs/index.php/Nest_Hacking) and
+  [wian007/nest-v2-firmware](https://github.com/wian007/nest-v2-firmware): earlier research
+  on the Nest Gen 2 backplate protocol.
 
-```bash
-cd app
-make                      # host build
-./build/nest-ha --backend sim --host <broker-ip> --user <u> --pass <p>
-```
-
-Cross-compile for the Nest:
-
-```bash
-./scripts/build-arm.sh    # builds app/build-arm/nest-ha inside Docker
-./scripts/test.sh         # host build + protocol/driver unit tests inside Docker
-```
+Not affiliated with Google or Nest. "Nest" is a trademark of Google LLC.
