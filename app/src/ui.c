@@ -496,7 +496,7 @@ static void row_value(int r, char *buf, size_t cap)
     }
     case R_CLOCK:  snprintf(buf, cap, "%s", s->clock24 ? "24 h" : "12 h"); break;
     case R_UNITS:  snprintf(buf, cap, "%s", s->fahrenheit ? "\xc2\xb0" "F" : "\xc2\xb0" "C"); break;
-    case R_RING:   snprintf(buf, cap, "%s", s->ring_step <= 14 ? "Fast" : s->ring_step >= 22 ? "Slow" : "Normal"); break;
+    case R_RING:   snprintf(buf, cap, "%s", s->ring_step <= 28 ? "Fast" : s->ring_step >= 44 ? "Slow" : "Normal"); break;
     case R_OFF:
         if (s->off_s >= 24 * 3600) snprintf(buf, cap, "Never");
         else snprintf(buf, cap, "%d min", s->off_s / 60);
@@ -634,7 +634,7 @@ static void settings_click(void)
     case R_CLICK:  s->click = (s->click + 1) % 4; settings_changed(); break;
     case R_CLOCK:  s->clock24 = !s->clock24; U.last_clock[0] = 0; settings_changed(); break;
     case R_UNITS:  s->fahrenheit = !s->fahrenheit; settings_changed(); break;
-    case R_RING:   s->ring_step = s->ring_step <= 14 ? 18 : s->ring_step <= 22 ? 26 : 11; settings_changed(); break;
+    case R_RING:   s->ring_step = s->ring_step <= 28 ? 36 : s->ring_step <= 44 ? 52 : 22; settings_changed(); break;
     case R_OFF: {
         static const int opts[] = { 60, 120, 300, 600, 24 * 3600 };
         int i, n = (int)(sizeof opts / sizeof opts[0]);

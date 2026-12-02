@@ -91,7 +91,7 @@ static void usage(void)
             "  --backplate-force    open the backplate even if nlclient is running\n"
             "  --display D          screen: none (default), fb[:/dev/fb0] (Nest), sim (headless)\n"
             "  --units F|C          temperature units on screen (default F)\n"
-            "  --ring-step N        raw ring counts per step (nest; default 18, higher = slower)\n"
+            "  --ring-step N        raw ring counts per step (nest; default 36, higher = slower)\n"
             "  --ring-reverse 0|1   1 = use the sensor's own direction (default 0: clockwise = forward)\n"
             "  --click S            ring click: classic (default, like the stock Nest), soft, sharp, off\n"
             "  --config PATH        settings file (default /media/data/nest-ha.conf on the Nest,\n"
