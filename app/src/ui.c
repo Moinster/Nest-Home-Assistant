@@ -499,7 +499,7 @@ static void row_value(int r, char *buf, size_t cap)
     }
     case R_CLOCK:  snprintf(buf, cap, "%s", s->clock24 ? "24 h" : "12 h"); break;
     case R_UNITS:  snprintf(buf, cap, "%s", s->fahrenheit ? "\xc2\xb0" "F" : "\xc2\xb0" "C"); break;
-    case R_RING:   snprintf(buf, cap, "%s", s->ring_step <= 28 ? "Fast" : s->ring_step >= 44 ? "Slow" : "Normal"); break;
+    case R_RING:   snprintf(buf, cap, "%s", s->ring_step <= 44 ? "Fast" : s->ring_step >= 62 ? "Slow" : "Normal"); break;
     case R_OFF:
         if (s->off_s >= 24 * 3600) snprintf(buf, cap, "Never");
         else snprintf(buf, cap, "%d min", s->off_s / 60);
@@ -562,6 +562,19 @@ static void draw_settings_list(void)
        U.mode == UI_SET_EDIT ? "Turn to change, click to save" : "");
 }
 
+/* The selected "< Back" button at the bottom of a page: click (or hold) goes back. */
+static void back_button(lv_obj_t *parent, int y)
+{
+    lv_obj_t *pill = lv_obj_create(parent);
+    lv_obj_remove_style_all(pill);
+    lv_obj_set_size(pill, 120, 32);
+    lv_obj_align(pill, LV_ALIGN_CENTER, 0, y);
+    lv_obj_set_style_radius(pill, 16, 0);
+    lv_obj_set_style_bg_color(pill, lv_color_hex(0x2a2f38), 0);
+    lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
+    at(parent, &lv_font_montserrat_20, C_TEXT, 0, y, LV_SYMBOL_LEFT "  Back");
+}
+
 static void draw_wifi(void)
 {
     net_status st;
@@ -569,25 +582,26 @@ static void draw_wifi(void)
     lv_obj_t *qr;
     net_get_status(&st);
     lv_obj_clean(U.setv);
-    at(U.setv, &lv_font_montserrat_20, C_TEXT, 0, -118, "Wi-Fi");
+    at(U.setv, &lv_font_montserrat_20, C_TEXT, 0, -122, "Wi-Fi");
     if (st.connected && st.strength >= 0) snprintf(buf, sizeof buf, "%s  %d%%", st.ssid, st.strength);
     else snprintf(buf, sizeof buf, "%s", st.connected ? st.ssid : "Not connected");
-    at(U.setv, &lv_font_montserrat_14, C_DIM, 0, -96, buf);
+    at(U.setv, &lv_font_montserrat_14, C_DIM, 0, -100, buf);
     if (st.ip[0] && websetup_port() > 0 && U.wifi_pin >= 0) {
         snprintf(buf, sizeof buf, "http://%s:%d/", st.ip, websetup_port());
-        qr = lv_qrcode_create(U.setv, 112, lv_color_hex(0x000000), lv_color_hex(0xffffff));
+        qr = lv_qrcode_create(U.setv, 100, lv_color_hex(0x000000), lv_color_hex(0xffffff));
         lv_qrcode_update(qr, buf, strlen(buf));
         lv_obj_set_style_border_color(qr, lv_color_hex(0xffffff), 0);
         lv_obj_set_style_border_width(qr, 5, 0);
-        lv_obj_align(qr, LV_ALIGN_CENTER, 0, -22);
-        at(U.setv, &lv_font_montserrat_14, C_DIM, 0, 48, buf);
+        lv_obj_align(qr, LV_ALIGN_CENTER, 0, -32);
+        at(U.setv, &lv_font_montserrat_14, C_DIM, 0, 32, buf);
         snprintf(buf, sizeof buf, "PIN  %04d", U.wifi_pin);
-        at(U.setv, &lv_font_montserrat_28, C_LIGHT, 0, 78, buf);
+        at(U.setv, &lv_font_montserrat_28, C_LIGHT, 0, 60, buf);
     } else {
         at(U.setv, &lv_font_montserrat_14, C_DIM, 0, -20, "Setup page unavailable");
     }
     snprintf(buf, sizeof buf, "%s", websetup_message()[0] ? websetup_message() : "Scan, then enter the PIN");
-    at(U.setv, &lv_font_montserrat_14, C_DIM, 0, 108, buf);
+    at(U.setv, &lv_font_montserrat_14, C_DIM, 0, 88, buf);
+    back_button(U.setv, 120);
     U.wifi_drawn_ms = now_ms();
 }
 
@@ -610,7 +624,7 @@ static void draw_about(void)
     at(U.setv, &lv_font_montserrat_20, C_DIM, 0, 4, buf);
     snprintf(buf, sizeof buf, "Up %ldd %ldh %ldm", up / 86400, up / 3600 % 24, up / 60 % 60);
     at(U.setv, &lv_font_montserrat_20, C_DIM, 0, 36, buf);
-    at(U.setv, &lv_font_montserrat_14, C_DIM, 0, 100, "Click to go back");
+    back_button(U.setv, 100);
 }
 
 static void draw_settings(void)
@@ -637,7 +651,7 @@ static void settings_click(void)
     case R_CLICK:  s->click = (s->click + 1) % 4; settings_changed(); break;
     case R_CLOCK:  s->clock24 = !s->clock24; U.last_clock[0] = 0; settings_changed(); break;
     case R_UNITS:  s->fahrenheit = !s->fahrenheit; settings_changed(); break;
-    case R_RING:   s->ring_step = s->ring_step <= 28 ? 36 : s->ring_step <= 44 ? 52 : 22; settings_changed(); break;
+    case R_RING:   s->ring_step = s->ring_step <= 44 ? 52 : s->ring_step < 62 ? 72 : 36; settings_changed(); break;
     case R_OFF: {
         static const int opts[] = { 60, 120, 300, 600, 24 * 3600 };
         int i, n = (int)(sizeof opts / sizeof opts[0]);
