@@ -27,7 +27,7 @@ CALENDAR_DAYS = 7
 LAYOUT_VERSION = 1
 
 # Domains that can be put on the Nest as a device screen.
-ENTITY_DOMAINS = ["light", "switch", "fan", "input_boolean", "media_player", "scene", "script"]
+ENTITY_DOMAINS = ["light", "switch", "fan", "input_boolean", "media_player", "scene", "script", "climate"]
 
 # Screen order tokens (besides entity ids and "room:<area_id>").
 TOKEN_FORECAST = "forecast"

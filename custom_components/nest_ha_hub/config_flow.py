@@ -16,6 +16,8 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.core import callback
 from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.selector import (
     AreaSelector,
     AreaSelectorConfig,
@@ -140,8 +142,8 @@ class NestHubOptionsFlow(OptionsFlow):
                 return await self.async_step_order()
         # Suggested values (not defaults), so a field can be cleared.
         schema = self.add_suggested_values_to_schema(vol.Schema({
-            vol.Optional(CONF_ENTITIES): EntitySelector(
-                EntitySelectorConfig(domain=ENTITY_DOMAINS, multiple=True, reorder=True)),
+            vol.Optional(CONF_ENTITIES): EntitySelector(EntitySelectorConfig(
+                domain=ENTITY_DOMAINS, multiple=True, reorder=True, exclude_entities=self._own_climate())),
             vol.Optional(CONF_ROOMS): AreaSelector(AreaSelectorConfig(multiple=True)),
             vol.Optional(CONF_WEATHER): EntitySelector(EntitySelectorConfig(domain="weather")),
             vol.Optional(CONF_CALENDARS): EntitySelector(EntitySelectorConfig(domain="calendar", multiple=True)),
@@ -204,6 +206,28 @@ class NestHubOptionsFlow(OptionsFlow):
             vol.Optional(CONF_ACCENT_HEX): TextSelector(),
         }), user_input or {k: opts[k] for k in (CONF_THEME, CONF_ACCENT, CONF_ACCENT_HEX) if k in opts})
         return self.async_show_form(step_id="theme", data_schema=schema, errors=errors)
+
+    def _own_climate(self) -> list[str]:
+        """Thermostat entities of this Nest itself (e.g. NoLongerEvil's climate for the same
+        unit): controlling the hub from its own screen makes no sense. They sit on the hub's
+        device, or on a device named like it (the HA device of the same Nest)."""
+        devs = dr.async_get(self.hass)
+        node_id = self.config_entry.data.get(CONF_NODE_ID)
+        hub = devs.async_get_device(identifiers={(DOMAIN, node_id)}) if node_id else None
+        names = {self.config_entry.title.strip().lower()}
+        if hub:
+            names |= {n.strip().lower() for n in (hub.name, hub.name_by_user) if n}
+        out = []
+        for ent in er.async_get(self.hass).entities.values():
+            if ent.domain != "climate" or not ent.device_id:
+                continue
+            dev = devs.async_get(ent.device_id)
+            if dev is None:
+                continue
+            dev_names = {n.strip().lower() for n in (dev.name, dev.name_by_user) if n}
+            if (hub and dev.id == hub.id) or dev_names & names:
+                out.append(ent.entity_id)
+        return out
 
     def _label(self, token: str) -> str:
         if token == TOKEN_FORECAST:

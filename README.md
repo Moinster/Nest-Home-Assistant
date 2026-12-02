@@ -33,6 +33,8 @@ app with ours.
   - **Calendar:** upcoming events from your HA calendars.
   - **Glance:** any HA entities as name + value (lights on, alarm armed, trash day...).
   - **Devices:** your HA lights, switches, fans, speakers and scenes, one per screen.
+  - **Thermostats:** any HA climate entity: turn the ring to choose the temperature (or a
+    low/high range) and click to set it; hold for HVAC modes, presets (Eco...) and fan modes.
     Turn to choose, click to toggle, turn again to set brightness or volume, hold to go back.
   - **Settings:** Wi-Fi, brightness, ring click, units, ring speed, screen timeout, about,
     restart.

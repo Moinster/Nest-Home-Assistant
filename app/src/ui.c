@@ -39,6 +39,8 @@ static struct {
     long last_input_ms;
     /* adjust */
     int adj_level, adj_dirty, adj_on;   /* the dial: level 0..100, or on/off for plugs */
+    double cl_t, cl_lo, cl_hi;          /* thermostat dial: setpoint, or low/high range */
+    int cl_sel, cl_dirty, cl_row;       /* range: 0 low / 1 high; unsent change; mode list row */
     long adj_last_send_ms;
     char cmdq[CMDQ][192];
     int cq_head, cq_n;
@@ -50,6 +52,7 @@ static struct {
     lv_obj_t *fcv, *pgv;      /* forecast and list (calendar/glance) views, rebuilt on draw */
     lv_obj_t *setv;           /* settings cover / list / Wi-Fi / about, rebuilt on draw */
     lv_obj_t *roomv;          /* room cover / list, rebuilt on draw */
+    lv_obj_t *clv;            /* thermostat mode list, rebuilt on draw */
     int focus;                /* entity opened from a room list, -1 if none */
     int room_row;             /* 0 = "All lights", k = k-th light of the room */
     settings *set;
@@ -178,7 +181,7 @@ static int iround(double v)
 /* ---- colours / helpers ---- */
 /* Theme colours (ui/theme from HA; the classic look until one arrives). Device-type
  * colours (speakers blue, switches green) stay the same in every theme. */
-static struct { lv_color_t bg, surface, text, dim, faint, accent, edit; int light; unsigned ver; } P;
+static struct { lv_color_t bg, surface, text, dim, faint, accent, edit; int light; unsigned ver, accent_hex; } P;
 #define C_BG      P.bg
 #define C_TEXT    P.text
 #define C_DIM     P.dim
@@ -197,6 +200,7 @@ static void palette_from(const ui_theme *t)
     P.dim = lv_color_hex(t->dim);
     P.faint = lv_color_hex(t->faint);
     P.accent = lv_color_hex(t->accent);
+    P.accent_hex = t->accent & 0xffffff;
     P.edit = lv_color_mix(P.accent, P.bg, 90);   /* ~35 % accent over the background */
     P.light = t->light;
     ui_weather_set_theme(t->bg, t->light);
@@ -282,6 +286,7 @@ static void build(void)
     U.pgv = page();
     U.setv = page();
     U.roomv = page();
+    U.clv = page();
 }
 
 /* ---- drawing ---- */
@@ -411,6 +416,141 @@ static lv_color_t color_for(ent_type t)
     return t == ENT_LIGHT ? C_LIGHT : t == ENT_MEDIA ? C_MEDIA : C_SWITCH;
 }
 
+static int col_eq(lv_color_t a, lv_color_t b) { return lv_color_to32(a) == lv_color_to32(b); }
+
+/* ---- thermostats (climate entities) ----
+ * Browse: what it is doing (Heating / Cooling / Idle...), the name, the setpoint big
+ * (or low - high in a range mode, or the mode when there is no setpoint), and
+ * "Inside 70°  Heat" below. The ring is coloured by what the HVAC is doing. */
+
+#define C_HEATING lv_color_hex(0xff7a30)
+#define C_COOLING lv_color_hex(0x40a0ff)
+#define C_DRYING  lv_color_hex(0xe0b040)
+#define C_FANNING lv_color_hex(0x50d0c0)
+
+static int cl_finite(double v) { return !not_finite(v); }
+
+/* A low/high range is being used (HA gives no single target then). */
+static int cl_is_range(const ui_climate *c)
+{
+    return cl_finite(c->low) && cl_finite(c->high) && !cl_finite(c->target);
+}
+
+static int cl_has_setpoint(const ui_entity *e)
+{
+    return e->cl.known && strcmp(e->state, "off") && (cl_finite(e->cl.target) || cl_is_range(&e->cl));
+}
+
+static double cl_step(const ui_climate *c)
+{
+    if (cl_finite(c->step) && c->step > 0.01) return c->step;
+    return c->fahrenheit ? 1.0 : 0.5;
+}
+
+static void cl_fmt(char *out, size_t cap, const ui_climate *c, double v)
+{
+    if (!cl_finite(v)) { snprintf(out, cap, "--"); return; }
+    if (cl_step(c) < 0.99) snprintf(out, cap, "%.1f", v);
+    else snprintf(out, cap, "%d", iround(v));
+}
+
+static lv_color_t cl_action_color(const ui_entity *e)
+{
+    const char *a = e->cl.action;
+    if (!strcmp(e->state, "off") || !strcmp(a, "off")) return C_FAINT;
+    if (!strcmp(a, "heating") || !strcmp(a, "preheating") || !strcmp(a, "defrosting")) return C_HEATING;
+    if (!strcmp(a, "cooling")) return C_COOLING;
+    if (!strcmp(a, "drying")) return C_DRYING;
+    if (!strcmp(a, "fan")) return C_FANNING;
+    return C_DIM;
+}
+
+static const char *cl_action_text(const ui_entity *e)
+{
+    const char *a = e->cl.action;
+    int m = ui_clm_index(e->state);
+    if (!strcmp(e->state, "off")) return "Off";
+    if (!strcmp(a, "heating")) return "Heating";
+    if (!strcmp(a, "preheating")) return "Preheating";
+    if (!strcmp(a, "defrosting")) return "Defrosting";
+    if (!strcmp(a, "cooling")) return "Cooling";
+    if (!strcmp(a, "drying")) return "Drying";
+    if (!strcmp(a, "fan")) return "Fan";
+    if (!strcmp(a, "idle")) return "Idle";
+    if (!strcmp(a, "off")) return "Off";
+    return m >= 0 ? UI_CLM_LABELS[m] : "";
+}
+
+/* Preset / fan names for display: "away" -> "Away", "boost_mode" -> "Boost mode". */
+static void cl_pretty(char *out, size_t cap, const char *name)
+{
+    size_t i;
+    snprintf(out, cap, "%s", name);
+    for (i = 0; out[i]; i++) if (out[i] == '_') out[i] = ' ';
+    if (out[0] >= 'a' && out[0] <= 'z') out[0] = (char)(out[0] - 'a' + 'A');
+}
+
+static void draw_climate(const ui_entity *e, int adjust)
+{
+    const ui_climate *c = &e->cl;
+    char big[48], a[16], b[16], line[96], pr[20];
+    double lo = adjust ? U.cl_lo : c->low, hi = adjust ? U.cl_hi : c->high, t = adjust ? U.cl_t : c->target;
+    double shown = cl_is_range(c) ? (adjust && U.cl_sel == 0 ? lo : hi) : t;
+    lv_color_t col = cl_action_color(e);
+    int pct = 0, m = ui_clm_index(e->state);
+
+    lv_label_set_text(U.e_icon, e->known ? cl_action_text(e) : "...");
+    lv_obj_set_style_text_color(U.e_icon, col_eq(col, C_DIM) || col_eq(col, C_FAINT) ? C_DIM : col, 0);
+    set_text_keep(U.e_name, e->name);
+
+    /* Big: the setpoint(s); the selected one of a range in the accent colour. */
+    lv_label_set_recolor(U.e_level, 1);
+    if (!e->known || !c->known) snprintf(big, sizeof big, "...");
+    else if (!strcmp(e->state, "off")) snprintf(big, sizeof big, "Off");
+    else if (cl_is_range(c)) {
+        cl_fmt(a, sizeof a, c, lo);
+        cl_fmt(b, sizeof b, c, hi);
+        if (adjust && U.cl_sel == 0) snprintf(big, sizeof big, "#%06x %s# - %s", P.accent_hex, a, b);
+        else if (adjust) snprintf(big, sizeof big, "%s - #%06x %s#", a, P.accent_hex, b);
+        else snprintf(big, sizeof big, "%s - %s", a, b);
+    } else if (cl_finite(t)) {
+        cl_fmt(a, sizeof a, c, t);
+        if (adjust && U.cl_dirty) snprintf(big, sizeof big, "#%06x %s\xc2\xb0#", P.accent_hex, a);   /* pending */
+        else snprintf(big, sizeof big, "%s\xc2\xb0", a);
+    } else snprintf(big, sizeof big, "%s", m >= 0 ? UI_CLM_LABELS[m] : e->state);
+    lv_label_set_text(U.e_level, big);
+    lv_obj_clear_flag(U.e_level, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(U.e_state, LV_OBJ_FLAG_HIDDEN);
+
+    /* Below: inside temperature, mode, preset. */
+    cl_fmt(a, sizeof a, c, c->cur);
+    snprintf(line, sizeof line, "Inside %s\xc2\xb0  %s", a, m >= 0 ? UI_CLM_LABELS[m] : "");
+    if (c->preset[0] && strcmp(c->preset, "none")) {
+        cl_pretty(pr, sizeof pr, c->preset);
+        snprintf(line + strlen(line), sizeof line - strlen(line), "  %s", pr);
+    }
+    lv_label_set_text(U.e_hint, line);
+
+    /* Ring: where the (selected) setpoint sits between min and max. */
+    if (cl_has_setpoint(e) && cl_finite(c->min) && cl_finite(c->max) && c->max > c->min && cl_finite(shown))
+        pct = iround((shown - c->min) * 100.0 / (c->max - c->min));
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    lv_obj_set_style_arc_color(U.e_arc, adjust && cl_has_setpoint(e) && col_eq(col, C_DIM) ? C_LIGHT : col,
+                               LV_PART_INDICATOR);
+    lv_obj_set_style_arc_width(U.e_arc, adjust ? 22 : 10, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_width(U.e_arc, adjust ? 22 : 10, LV_PART_MAIN);
+    lv_arc_set_value(U.e_arc, pct);
+}
+
+/* The dial's hint (in place of the position line). */
+static const char *cl_dial_hint(const ui_entity *e)
+{
+    if (cl_has_setpoint(e) && cl_is_range(&e->cl) && U.cl_sel == 0) return "Click: high  Hold: modes";
+    if (U.cl_dirty) return "Click: set  Hold: modes";
+    return "Hold: modes  Click: back";
+}
+
 static void draw_entity(void)
 {
     const ui_entity *e;
@@ -419,6 +559,10 @@ static void draw_entity(void)
     lv_color_t col;
 
     if (!(e = cur_entity())) return;
+    if (e->type == ENT_CLIMATE) {
+        draw_climate(e, adjust);
+    } else {
+    lv_label_set_recolor(U.e_level, 0);
     has_level = ui_entity_has_level(e);
     level = adjust ? (has_level ? U.adj_level : (U.adj_on ? 100 : 0))
                    : (e->level >= 0 ? e->level : (e->on ? 100 : 0));
@@ -447,6 +591,7 @@ static void draw_entity(void)
         lv_label_set_text(U.e_hint, e->type == ENT_SCENE ? "Click: run" :
                                     e->type == ENT_OTHER ? "" : "Click to control");
     }
+    }
     if (U.focus >= 0) {
         int i, n = 0;
         for (i = 0; i < U.model->n; i++) n += !strcmp(U.model->e[i].room, e->room);
@@ -454,7 +599,7 @@ static void draw_entity(void)
     } else {
         snprintf(pos, sizeof pos, "%d / %d", U.sel + 1, slot_count());
     }
-    lv_label_set_text(U.e_pos, pos);
+    lv_label_set_text(U.e_pos, e->type == ENT_CLIMATE && adjust ? cl_dial_hint(e) : pos);
 }
 
 /* ---- forecast and list views (rebuilt on each draw; they change rarely) ---- */
@@ -841,6 +986,176 @@ ui_action ui_take_action(void)
     return a;
 }
 
+static void dial_close(void);
+
+/* ---- the thermostat dial and its mode list ----
+ * Dial: turn = setpoint in the entity's step (1 °F / 0.5 °C by default). Nothing is sent
+ * while turning, so the HVAC doesn't chase every notch: the pending value is drawn in the
+ * accent colour and a click sets it (in a low/high range the first click moves from the
+ * low to the high setpoint, the second sends both). Leaving any other way (the 10 s
+ * timeout, hold for the mode list) drops the change. Hold opens the list of HVAC modes,
+ * presets and fan modes the entity has. */
+
+static void cl_load(const ui_entity *e)
+{
+    U.cl_t = e->cl.target;
+    U.cl_lo = e->cl.low;
+    U.cl_hi = e->cl.high;
+}
+
+static void climate_open(const ui_entity *e)
+{
+    cl_load(e);
+    U.cl_sel = 0;
+    U.cl_dirty = 0;
+    show(UI_ADJUST);
+}
+
+static void cl_send(void)
+{
+    const ui_entity *e = cur_entity();
+    char buf[192];
+    U.cl_dirty = 0;
+    if (!e || e->type != ENT_CLIMATE) return;
+    if (cl_is_range(&e->cl)) {
+        if (ui_cmd_climate_range(e, U.cl_lo, U.cl_hi, buf, sizeof buf) > 0) push_cmd(buf);
+    } else if (cl_finite(U.cl_t) && ui_cmd_climate_temp(e, U.cl_t, buf, sizeof buf) > 0) {
+        push_cmd(buf);
+    }
+}
+
+static double cl_clamp(const ui_climate *c, double v, double lo, double hi)
+{
+    if (cl_finite(c->min) && v < c->min) v = c->min;
+    if (cl_finite(c->max) && v > c->max) v = c->max;
+    if (cl_finite(lo) && v < lo) v = lo;
+    if (cl_finite(hi) && v > hi) v = hi;
+    return v;
+}
+
+static void climate_input(const ui_entity *e, const input_event *ev)
+{
+    const ui_climate *c = &e->cl;
+    if (ev->type == EV_ROTATE) {
+        double d = ev->value * cl_step(c), gap = cl_step(c);
+        if (!cl_has_setpoint(e)) { draw_entity(); return; }   /* off / fan only: nothing to set */
+        if (cl_is_range(c)) {
+            if (U.cl_sel == 0) U.cl_lo = cl_clamp(c, U.cl_lo + d, NAN, U.cl_hi - gap);
+            else U.cl_hi = cl_clamp(c, U.cl_hi + d, U.cl_lo + gap, NAN);
+        } else {
+            U.cl_t = cl_clamp(c, U.cl_t + d, NAN, NAN);
+        }
+        U.cl_dirty = 1;
+        draw_entity();
+    } else if (ev->type == EV_CLICK) {
+        if (cl_has_setpoint(e) && cl_is_range(c) && U.cl_sel == 0) { U.cl_sel = 1; draw_entity(); }
+        else {
+            if (U.cl_dirty) cl_send();               /* the click confirms */
+            dial_close();
+        }
+    } else if (ev->type == EV_LONG_PRESS) {
+        U.cl_dirty = 0;                              /* an unconfirmed change is dropped */
+        cl_load(e);
+        U.cl_row = 1;
+        show(UI_CL_MODES);
+    }
+}
+
+/* Rows of the mode list: Back, the HVAC modes, the presets, the fan modes. */
+typedef struct { int kind, idx; } cl_row_t;   /* kind: 0 back, 1 mode, 2 preset, 3 fan */
+#define CL_ROWS (1 + CLM_COUNT + 2 * UI_CL_NAMES)
+
+static int cl_rows(const ui_entity *e, cl_row_t *r)
+{
+    int n = 0, i;
+    r[n].kind = 0; r[n].idx = 0; n++;
+    for (i = 0; i < CLM_COUNT; i++) if (e->cl.modes & (1u << i)) { r[n].kind = 1; r[n].idx = i; n++; }
+    for (i = 0; i < e->cl.n_presets; i++) { r[n].kind = 2; r[n].idx = i; n++; }
+    for (i = 0; i < e->cl.n_fans; i++) { r[n].kind = 3; r[n].idx = i; n++; }
+    return n;
+}
+
+static void draw_cl_modes(void)
+{
+    const ui_entity *e = cur_entity();
+    cl_row_t rows[CL_ROWS];
+    int n, i;
+    lv_obj_clean(U.clv);
+    if (!e) return;
+    n = cl_rows(e, rows);
+    if (U.cl_row >= n) U.cl_row = n - 1;
+    at_scroll(U.clv, &lv_font_montserrat_14, C_DIM, -126, 170, e->name);
+    for (i = -2; i <= 2; i++) {
+        int r = U.cl_row + i, y = i * 40, sel = i == 0, cur = 0;
+        char name[40], pr[20];
+        lv_obj_t *l, *v;
+        if (r < 0 || r >= n) continue;
+        if (sel) {
+            lv_obj_t *pill = lv_obj_create(U.clv);
+            lv_obj_remove_style_all(pill);
+            lv_obj_set_size(pill, 260, 36);
+            lv_obj_align(pill, LV_ALIGN_CENTER, 0, y);
+            lv_obj_set_style_radius(pill, 18, 0);
+            lv_obj_set_style_bg_color(pill, C_SURF, 0);
+            lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
+        }
+        switch (rows[r].kind) {
+        case 0: snprintf(name, sizeof name, LV_SYMBOL_LEFT "  Back"); break;
+        case 1:
+            snprintf(name, sizeof name, "%s", UI_CLM_LABELS[rows[r].idx]);
+            cur = !strcmp(e->state, UI_CLM_NAMES[rows[r].idx]);
+            break;
+        case 2:
+            cl_pretty(pr, sizeof pr, e->cl.presets[rows[r].idx]);
+            snprintf(name, sizeof name, "Preset: %s", pr);
+            cur = !strcmp(e->cl.preset, e->cl.presets[rows[r].idx]);
+            break;
+        default:
+            cl_pretty(pr, sizeof pr, e->cl.fans[rows[r].idx]);
+            snprintf(name, sizeof name, "Fan: %s", pr);
+            cur = !strcmp(e->cl.fan, e->cl.fans[rows[r].idx]);
+            break;
+        }
+        l = at(U.clv, &lv_font_montserrat_20, cur ? C_LIGHT : sel ? C_TEXT : C_DIM, 0, y, name);
+        if (sel) scroll_label(l); else lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_LEFT, 0);
+        lv_obj_set_size(l, 190, lv_font_get_line_height(&lv_font_montserrat_20));
+        lv_obj_align(l, LV_ALIGN_CENTER, -20, y);
+        if (cur) {
+            v = at(U.clv, &lv_font_montserrat_20, C_LIGHT, 0, y, LV_SYMBOL_OK);
+            lv_obj_align(v, LV_ALIGN_CENTER, 100, y);
+        }
+    }
+    at(U.clv, &lv_font_montserrat_14, C_DIM, 0, 118, "Click: choose  Hold: back");
+}
+
+static void cl_modes_input(const input_event *ev)
+{
+    const ui_entity *e = cur_entity();
+    cl_row_t rows[CL_ROWS];
+    char buf[192];
+    int n;
+    if (!e || e->type != ENT_CLIMATE) { show(UI_BROWSE); return; }
+    n = cl_rows(e, rows);
+    if (ev->type == EV_ROTATE) {
+        U.cl_row += ev->value > 0 ? 1 : -1;
+        if (U.cl_row < 0) U.cl_row = 0;
+        if (U.cl_row >= n) U.cl_row = n - 1;
+        draw_cl_modes();
+    } else if (ev->type == EV_CLICK) {
+        const cl_row_t *r = &rows[U.cl_row];
+        int k = -1;
+        if (r->kind == 1) k = ui_cmd_climate_named(e, "set_hvac_mode", "mode", UI_CLM_NAMES[r->idx], buf, sizeof buf);
+        else if (r->kind == 2) k = ui_cmd_climate_named(e, "set_preset_mode", "preset", e->cl.presets[r->idx], buf, sizeof buf);
+        else if (r->kind == 3) k = ui_cmd_climate_named(e, "set_fan_mode", "fan", e->cl.fans[r->idx], buf, sizeof buf);
+        if (k > 0) push_cmd(buf);
+        U.cl_sel = 0;
+        show(UI_ADJUST);                           /* back to the dial; HA's state follows */
+    } else if (ev->type == EV_LONG_PRESS) {
+        show(UI_ADJUST);
+    }
+}
+
 /* ---- the dial: one control for every device ----
  * Click a device (or a light in a room) to open it. The ring is then its dial:
  *   dimmable lights / speakers: turn = brightness / volume in 5 % steps, down to 0 = off;
@@ -850,6 +1165,7 @@ ui_action ui_take_action(void)
 
 static void dial_open(const ui_entity *e)
 {
+    if (e->type == ENT_CLIMATE) { climate_open(e); return; }
     U.adj_on = e->on;
     U.adj_level = e->on ? (e->level > 0 ? e->level : 100) : 0;
     U.adj_dirty = 0;
@@ -858,7 +1174,9 @@ static void dial_open(const ui_entity *e)
 
 static void dial_close(void)
 {
-    if (U.adj_dirty) send_level();
+    const ui_entity *e = cur_entity();
+    if (e && e->type == ENT_CLIMATE) { U.cl_dirty = 0; cl_load(e); }   /* not confirmed: dropped */
+    else if (U.adj_dirty) send_level();
     show(U.focus >= 0 ? UI_ROOM : UI_BROWSE);
 }
 
@@ -867,6 +1185,7 @@ static void dial_input(const input_event *ev)
     const ui_entity *e = cur_entity();
     char buf[192];
     if (!e) { dial_close(); return; }
+    if (e->type == ENT_CLIMATE) { climate_input(e, ev); return; }
     if (ev->type == EV_ROTATE) {
         if (!ui_entity_has_level(e)) {                       /* on/off by direction */
             int on = ev->value > 0;
@@ -1026,7 +1345,9 @@ static void draw_slot(void)
     lv_obj_add_flag(U.pgv, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(U.setv, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(U.roomv, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(U.clv, LV_OBJ_FLAG_HIDDEN);
     if (s.i < 0) return;
+    if (U.mode == UI_CL_MODES) { lv_obj_clear_flag(U.clv, LV_OBJ_FLAG_HIDDEN); draw_cl_modes(); return; }
     if (s.k == SL_ROOM && U.focus < 0) {
         lv_obj_clear_flag(U.roomv, LV_OBJ_FLAG_HIDDEN);
         if (U.mode == UI_ROOM) draw_room_list(); else draw_room_cover();
@@ -1044,9 +1365,10 @@ static void show(ui_mode m)
     if (m != UI_HOME && n == 0) m = UI_HOME;
     if (U.sel >= n) U.sel = n ? n - 1 : 0;
     if (m == UI_ADJUST && !cur_entity()) m = UI_BROWSE;
+    if (m == UI_CL_MODES && (!cur_entity() || cur_entity()->type != ENT_CLIMATE)) m = UI_BROWSE;
     if (m >= UI_SETTINGS && slot_at(U.sel).k != SL_SETTINGS) m = UI_BROWSE;
     if (m == UI_ROOM && slot_at(U.sel).k != SL_ROOM) m = UI_BROWSE;
-    if (m != UI_ADJUST) U.focus = -1;   /* leaving a room's light */
+    if (m != UI_ADJUST && m != UI_CL_MODES) U.focus = -1;   /* leaving a room's light */
     if (U.mode == UI_WIFI && m != UI_WIFI) wifi_open(0);   /* leaving Wi-Fi closes the setup page */
     U.mode = m;
     if (m == UI_HOME) {
@@ -1056,6 +1378,7 @@ static void show(ui_mode m)
         lv_obj_add_flag(U.pgv, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(U.setv, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(U.roomv, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(U.clv, LV_OBJ_FLAG_HIDDEN);
         draw_home();
     } else {
         lv_obj_add_flag(U.home, LV_OBJ_FLAG_HIDDEN);
@@ -1123,6 +1446,7 @@ void ui_on_input(const input_event *ev)
 
     if (U.mode >= UI_SETTINGS) { settings_input(ev); return; }
     if (U.mode == UI_ROOM) { room_input(ev); return; }
+    if (U.mode == UI_CL_MODES) { cl_modes_input(ev); return; }
 
     switch (U.mode) {
     case UI_HOME:
@@ -1223,7 +1547,11 @@ void ui_service(void)
             for (i = 0; i < n && found < 0; i++) { slot_key(s[i], key, sizeof key); if (!strcmp(key, U.sel_key)) found = i; }
             if (found >= 0) U.sel = found;
             if (n == 0 || found < 0) show(UI_HOME);
-            else if (U.mode == UI_BROWSE || U.mode == UI_ROOM) show(U.mode);
+            else if (U.mode == UI_BROWSE || U.mode == UI_ROOM || U.mode == UI_CL_MODES) show(U.mode);
+            else if (U.mode == UI_ADJUST && cur_entity() && cur_entity()->type == ENT_CLIMATE) {
+                if (!U.cl_dirty) cl_load(cur_entity());   /* follow HA unless a change is pending */
+                draw_entity();
+            }
             else if (U.mode == UI_ADJUST && !U.adj_dirty && idle > 1500) {
                 /* Nothing pending: follow what HA reports (e.g. the restored brightness). */
                 const ui_entity *e = cur_entity();
@@ -1239,6 +1567,7 @@ void ui_service(void)
         if (U.adj_dirty && now - U.adj_last_send_ms >= LEVEL_SEND_MS) send_level();
         if (idle > ADJUST_IDLE_MS) dial_close();
     }
+    if (U.mode == UI_CL_MODES && idle > ADJUST_IDLE_MS) dial_close();
     if (U.mode == UI_WIFI && now - U.wifi_drawn_ms > 3000) {             /* status / message */
         char sig[sizeof U.wifi_sig];
         wifi_signature(sig, sizeof sig);
@@ -1266,6 +1595,12 @@ void ui_force(ui_mode mode, int sel)
     if (mode == UI_ADJUST && (e = cur_entity())) {
         U.adj_on = e->on;
         U.adj_level = e->level >= 0 ? e->level : 50;
+    }
+    if ((mode == UI_ADJUST || mode == UI_CL_MODES) && (e = cur_entity()) && e->type == ENT_CLIMATE) {
+        cl_load(e);
+        U.cl_sel = 0;
+        U.cl_dirty = 0;
+        U.cl_row = 1;
     }
     show(mode);
     lv_refr_now(NULL);

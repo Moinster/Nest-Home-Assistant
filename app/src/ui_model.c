@@ -104,7 +104,66 @@ static ent_type type_from_str(const char *t)
     if (!strcmp(t, "switch") || !strcmp(t, "fan") || !strcmp(t, "input_boolean")) return ENT_SWITCH;
     if (!strcmp(t, "media_player")) return ENT_MEDIA;
     if (!strcmp(t, "scene") || !strcmp(t, "script")) return ENT_SCENE;
+    if (!strcmp(t, "climate")) return ENT_CLIMATE;
     return ENT_OTHER;
+}
+
+const char *const UI_CLM_NAMES[CLM_COUNT] = { "off", "heat", "cool", "heat_cool", "auto", "dry", "fan_only" };
+const char *const UI_CLM_LABELS[CLM_COUNT] = { "Off", "Heat", "Cool", "Heat/Cool", "Auto", "Dry", "Fan" };
+
+int ui_clm_index(const char *mode)
+{
+    int i;
+    for (i = 0; i < CLM_COUNT; i++)
+        if (!strcmp(mode, UI_CLM_NAMES[i])) return i;
+    return -1;
+}
+
+static double num_or_nan(const char *js, size_t len, const char *key);
+
+/* Strings of a JSON array into names[max][16]; returns the count. */
+static int str_array(const char *js, size_t len, const char *key, char names[][16], int max)
+{
+    const char *arr, *el;
+    size_t alen, ellen, pos = 0;
+    int n = 0;
+    if (json_find(js, len, key, &arr, &alen) != 'a') return 0;
+    while (n < max && json_array_next(arr, alen, &pos, &el, &ellen)) {
+        size_t k;
+        if (ellen < 2 || el[0] != '"') continue;
+        k = ellen - 2 < 15 ? ellen - 2 : 15;
+        memcpy(names[n], el + 1, k);
+        names[n][k] = 0;
+        n++;
+    }
+    return n;
+}
+
+static void parse_climate(ui_climate *c, const char *js, size_t len)
+{
+    char modes[CLM_COUNT + 2][16], unit[4];
+    int n, i;
+    memset(c, 0, sizeof *c);
+    c->cur = num_or_nan(js, len, "cur");
+    c->target = num_or_nan(js, len, "target");
+    c->low = num_or_nan(js, len, "low");
+    c->high = num_or_nan(js, len, "high");
+    c->min = num_or_nan(js, len, "min");
+    c->max = num_or_nan(js, len, "max");
+    c->step = num_or_nan(js, len, "step");
+    c->hum = num_or_nan(js, len, "hum");
+    c->fahrenheit = json_get_str(js, len, "unit", unit, sizeof unit) == 0 && unit[0] == 'F';
+    if (json_get_str(js, len, "action", c->action, sizeof c->action) != 0) c->action[0] = 0;
+    n = str_array(js, len, "modes", modes, CLM_COUNT + 2);
+    for (i = 0; i < n; i++) {
+        int k = ui_clm_index(modes[i]);
+        if (k >= 0) c->modes |= 1u << k;
+    }
+    if (json_get_str(js, len, "preset", c->preset, sizeof c->preset) != 0) c->preset[0] = 0;
+    c->n_presets = str_array(js, len, "presets", c->presets, UI_CL_NAMES);
+    if (json_get_str(js, len, "fan", c->fan, sizeof c->fan) != 0) c->fan[0] = 0;
+    c->n_fans = str_array(js, len, "fans", c->fans, UI_CL_NAMES);
+    c->known = 1;
 }
 
 static ent_type type_from_id(const char *id)
@@ -285,6 +344,12 @@ int ui_model_set_state(ui_model *m, const char *entity_id, const char *json, siz
             e->state[k] = 0;
         }
         e->on = !strcmp(e->state, "on") || !strcmp(e->state, "playing") || !strcmp(e->state, "open");
+        if (e->type == ENT_CLIMATE) {
+            const char *cv;
+            size_t cl;
+            e->on = ui_clm_index(e->state) > CLM_OFF;
+            if (json_find(json, len, "climate", &cv, &cl) == 'o') parse_climate(&e->cl, cv, cl);
+        }
         if (json_get_num(json, len, "level", &lv) == 0) {
             if (lv < 0) lv = 0;
             if (lv > 100) lv = 100;
@@ -340,9 +405,51 @@ int ui_cmd_set_on(const ui_entity *e, int on, char *out, size_t cap)
     return cmd(e, on ? "turn_on" : "turn_off", -1, out, cap);
 }
 
+/* "70" / "70.5": one decimal only when it isn't whole. */
+static void fmt_deg(char *out, size_t cap, double v)
+{
+    long tenths = (long)((v < 0 ? -v : v) * 10.0 + 0.5);   /* no lrint(): broken on the Nest */
+    if (tenths % 10) snprintf(out, cap, "%s%ld.%ld", v < 0 ? "-" : "", tenths / 10, tenths % 10);
+    else snprintf(out, cap, "%s%ld", v < 0 ? "-" : "", tenths / 10);
+}
+
+int ui_cmd_climate_temp(const ui_entity *e, double t, char *out, size_t cap)
+{
+    char id[96], v[48];
+    int n;
+    if (e->type != ENT_CLIMATE || json_put_str(id, sizeof id, e->id) < 0) return -1;
+    fmt_deg(v, sizeof v, t);
+    n = snprintf(out, cap, "{\"entity_id\":%s,\"action\":\"set_temperature\",\"temperature\":%s}", id, v);
+    return (n < 0 || (size_t)n >= cap) ? -1 : n;
+}
+
+int ui_cmd_climate_range(const ui_entity *e, double low, double high, char *out, size_t cap)
+{
+    char id[96], lo[48], hi[48];
+    int n;
+    if (e->type != ENT_CLIMATE || json_put_str(id, sizeof id, e->id) < 0) return -1;
+    fmt_deg(lo, sizeof lo, low);
+    fmt_deg(hi, sizeof hi, high);
+    n = snprintf(out, cap, "{\"entity_id\":%s,\"action\":\"set_temperature\",\"low\":%s,\"high\":%s}", id, lo, hi);
+    return (n < 0 || (size_t)n >= cap) ? -1 : n;
+}
+
+int ui_cmd_climate_named(const ui_entity *e, const char *action, const char *key, const char *value,
+                         char *out, size_t cap)
+{
+    char id[96], v[48];
+    int n;
+    if (e->type != ENT_CLIMATE || json_put_str(id, sizeof id, e->id) < 0 || json_put_str(v, sizeof v, value) < 0)
+        return -1;
+    n = snprintf(out, cap, "{\"entity_id\":%s,\"action\":\"%s\",\"%s\":%s}", id, action, key, v);
+    return (n < 0 || (size_t)n >= cap) ? -1 : n;
+}
+
 const char *ui_entity_state_text(const ui_entity *e, char *buf, size_t cap)
 {
     if (e->type == ENT_SCENE) snprintf(buf, cap, "Scene");
+    else if (e->type == ENT_CLIMATE && e->known && ui_clm_index(e->state) >= 0)
+        snprintf(buf, cap, "%s", UI_CLM_LABELS[ui_clm_index(e->state)]);
     else if (!e->known) snprintf(buf, cap, "...");
     else if (!strcmp(e->state, "unavailable") || !strcmp(e->state, "unknown")) snprintf(buf, cap, "Unavailable");
     else if (e->type == ENT_MEDIA) snprintf(buf, cap, "%s", e->on ? "Playing" : (!strcmp(e->state, "off") ? "Off" : "Paused"));

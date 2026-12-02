@@ -95,3 +95,25 @@ async def test_options_flow(hass: HomeAssistant, mqtt_mock) -> None:
     assert result["description_placeholders"]["order"].splitlines()[0] == "1. Lamp"
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"reset_order": True})
     assert result["description_placeholders"]["order"].splitlines()[0] == "1. Forecast"
+
+
+async def test_options_exclude_own_thermostat(hass: HomeAssistant, mqtt_mock) -> None:
+    """The Nest's own thermostat entity (another integration's device with the hub's name) isn't offered."""
+    from homeassistant.helpers import device_registry as dr
+    from homeassistant.helpers import entity_registry as er
+
+    entry = MockConfigEntry(domain=DOMAIN, data={"node_id": "nest_ha"}, unique_id="nest_ha", title="Nest HA Hub")
+    entry.add_to_hass(hass)
+    other = MockConfigEntry(domain="nle")
+    other.add_to_hass(hass)
+    devs, ents = dr.async_get(hass), er.async_get(hass)
+    own = devs.async_get_or_create(config_entry_id=other.entry_id, identifiers={("nle", "x1")}, name="Nest HA Hub")
+    real = devs.async_get_or_create(config_entry_id=other.entry_id, identifiers={("nle", "x2")}, name="Hallway")
+    ents.async_get_or_create("climate", "nle", "own", suggested_object_id="own", device_id=own.id)
+    ents.async_get_or_create("climate", "nle", "real", suggested_object_id="real", device_id=real.id)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    schema = result["data_schema"].schema
+    sel = next(v for k, v in schema.items() if str(k) == "entities")
+    assert "climate" in sel.config["domain"]
+    assert sel.config["exclude_entities"] == ["climate.own"]

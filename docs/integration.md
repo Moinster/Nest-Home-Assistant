@@ -27,7 +27,7 @@ delete it**. Otherwise both answer the Nest.
 
 | Option | What it does |
 |---|---|
-| Devices | Lights, switches, fans, speakers, scenes, scripts. One screen each; drag to reorder. |
+| Devices | Lights, switches, fans, speakers, scenes, scripts and **thermostats** (any `climate` entity: setpoint or low/high range, HVAC modes, presets, fan modes). One screen each; drag to reorder. The Nest's own thermostat entity (from another integration, on the hub's device or a device with its name) isn't offered. |
 | Rooms | HA areas. One screen per room listing its lights (light groups skipped, the room's name removed from each light's name). |
 | Weather | Home screen backdrop, outdoor temperature, Forecast screen. |
 | Calendars | Calendar screen with the next 5 events of the coming 7 days. |

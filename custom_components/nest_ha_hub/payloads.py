@@ -49,9 +49,52 @@ def is_dimmable(entity_id: str, attrs: dict[str, Any]) -> bool:
     return any(m != "onoff" for m in modes)
 
 
-def state_payload(entity_id: str, state: str | None, attrs: dict[str, Any]) -> dict[str, Any]:
-    """ui/state/<entity_id>: {"state": ..., "level": 0..100 or None, "dim": bool}."""
+# Climate supported_features bits (homeassistant.components.climate.ClimateEntityFeature).
+CLIMATE_TARGET_TEMPERATURE = 1
+CLIMATE_TARGET_TEMPERATURE_RANGE = 2
+CLIMATE_FAN_MODE = 8
+CLIMATE_PRESET_MODE = 16
+CLIMATE_NAMES_MAX = 6
+
+
+def climate_payload(attrs: dict[str, Any], temperature_unit: str | None) -> dict[str, Any]:
+    """The "climate" part of a climate entity's state message: only what the entity supports.
+
+    Works for any HA thermostat: one target or a low/high range, any hvac_modes, any preset
+    and fan mode names, °C or °F (HA reports climate temperatures in its own unit system).
+    """
+    feat = int(attrs.get("supported_features") or 0)
+    unit = "F" if temperature_unit and "F" in temperature_unit else "C"
+    out: dict[str, Any] = {
+        "cur": attrs.get("current_temperature"),
+        "target": attrs.get("temperature") if feat & CLIMATE_TARGET_TEMPERATURE else None,
+        "low": attrs.get("target_temp_low") if feat & CLIMATE_TARGET_TEMPERATURE_RANGE else None,
+        "high": attrs.get("target_temp_high") if feat & CLIMATE_TARGET_TEMPERATURE_RANGE else None,
+        "min": attrs.get("min_temp"),
+        "max": attrs.get("max_temp"),
+        "step": attrs.get("target_temp_step"),
+        "unit": unit,
+        "action": attrs.get("hvac_action"),
+        "hum": attrs.get("current_humidity"),
+        "modes": [str(m) for m in (attrs.get("hvac_modes") or [])],
+        "preset": attrs.get("preset_mode") if feat & CLIMATE_PRESET_MODE else None,
+        "presets": [str(p) for p in (attrs.get("preset_modes") or [])][:CLIMATE_NAMES_MAX]
+        if feat & CLIMATE_PRESET_MODE else [],
+        "fan": attrs.get("fan_mode") if feat & CLIMATE_FAN_MODE else None,
+        "fans": [str(f) for f in (attrs.get("fan_modes") or [])][:CLIMATE_NAMES_MAX]
+        if feat & CLIMATE_FAN_MODE else [],
+    }
+    return out
+
+
+def state_payload(entity_id: str, state: str | None, attrs: dict[str, Any],
+                  temperature_unit: str | None = None) -> dict[str, Any]:
+    """ui/state/<entity_id>: {"state": ..., "level": 0..100 or None, "dim": bool}
+    (+ "climate": {...} for thermostats; their state is the HVAC mode)."""
     domain = entity_id.split(".", 1)[0]
+    if domain == "climate":
+        return {"state": state if state is not None else "unknown", "level": None, "dim": True,
+                "climate": climate_payload(attrs, temperature_unit)}
     dim = is_dimmable(entity_id, attrs)
     level: int | None = None
     if domain == "light" and dim:
@@ -265,7 +308,54 @@ def theme_payload(theme: str | None, accent: str | None, accent_hex: str | None 
 
 # ---- commands from the ring ----------------------------------------------------------
 
-def command_to_service(cmd: Any, allowed: Iterable[str]) -> tuple[str, str, dict[str, Any]] | None:
+def _climate_command(cmd: dict[str, Any], eid: str, act: str,
+                     attrs: dict[str, Any] | None) -> tuple[str, str, dict[str, Any]] | None:
+    """set_temperature (one or low/high), set_hvac_mode, set_preset_mode, set_fan_mode; names must
+    be ones the entity offers (when its attributes are known), temperatures within min/max."""
+    attrs = attrs or {}
+    target = {"entity_id": eid}
+
+    def temp(key: str) -> float | None:
+        try:
+            v = float(cmd[key])
+        except (KeyError, TypeError, ValueError):
+            return None
+        if v != v or v in (float("inf"), float("-inf")):
+            return None
+        lo, hi = attrs.get("min_temp"), attrs.get("max_temp")
+        if lo is not None:
+            v = max(float(lo), v)
+        if hi is not None:
+            v = min(float(hi), v)
+        return v
+
+    def offered(value: Any, key: str) -> bool:
+        if not isinstance(value, str) or not value:
+            return False
+        names = attrs.get(key)
+        return names is None or value in names
+
+    if act == "set_temperature":
+        if "low" in cmd or "high" in cmd:
+            low, high = temp("low"), temp("high")
+            if low is None or high is None or low >= high:
+                return None
+            return ("climate", "set_temperature", {**target, "target_temp_low": low, "target_temp_high": high})
+        t = temp("temperature")
+        return None if t is None else ("climate", "set_temperature", {**target, "temperature": t})
+    if act == "set_hvac_mode" and offered(cmd.get("mode"), "hvac_modes"):
+        return ("climate", "set_hvac_mode", {**target, "hvac_mode": cmd["mode"]})
+    if act == "set_preset_mode" and offered(cmd.get("preset"), "preset_modes"):
+        return ("climate", "set_preset_mode", {**target, "preset_mode": cmd["preset"]})
+    if act == "set_fan_mode" and offered(cmd.get("fan"), "fan_modes"):
+        return ("climate", "set_fan_mode", {**target, "fan_mode": cmd["fan"]})
+    if act in ("turn_on", "turn_off", "toggle"):
+        return ("climate", act, target)
+    return None
+
+
+def command_to_service(cmd: Any, allowed: Iterable[str],
+                       attrs: dict[str, Any] | None = None) -> tuple[str, str, dict[str, Any]] | None:
     """Map a ui/cmd message to (domain, service, data), or None if it is refused.
 
     Only entities in `allowed` (picked entities + lights in picked rooms) are accepted,
@@ -278,6 +368,8 @@ def command_to_service(cmd: Any, allowed: Iterable[str]) -> tuple[str, str, dict
     if not isinstance(eid, str) or not isinstance(act, str) or eid not in set(allowed):
         return None
     dom = eid.split(".", 1)[0]
+    if dom == "climate":
+        return _climate_command(cmd, eid, act, attrs)
     target = {"entity_id": eid}
     try:
         lvl = int(float(cmd.get("level", 0) or 0))
@@ -302,6 +394,7 @@ def command_to_service(cmd: Any, allowed: Iterable[str]) -> tuple[str, str, dict
 __all__ = [
     "CALENDAR_DAYS",
     "calendar_items",
+    "climate_payload",
     "command_to_service",
     "default_order",
     "entities_payload",

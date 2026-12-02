@@ -319,6 +319,69 @@ int main(void)
     in(EV_CLICK, 0);
     CHECK(ui_take_action() == UI_ACT_REBOOT, "second click restarts");
 
+    /* Thermostats: setpoint dial, low/high range, mode list. */
+    {
+        static const char cc[] = "[{\"id\":\"climate.nest\",\"name\":\"Hallway\"},{\"id\":\"climate.boiler\",\"name\":\"Boiler\"}]";
+        static const char nest[] = "{\"state\":\"heat_cool\",\"climate\":{\"cur\":70,\"low\":68,\"high\":75,\"min\":50,"
+            "\"max\":90,\"unit\":\"F\",\"action\":\"idle\",\"modes\":[\"off\",\"heat\",\"cool\",\"heat_cool\"],"
+            "\"preset\":\"none\",\"presets\":[\"none\",\"eco\"]}}";
+        static const char boiler[] = "{\"state\":\"heat\",\"climate\":{\"cur\":19.5,\"target\":21,\"min\":7,\"max\":30,"
+            "\"step\":0.5,\"unit\":\"C\",\"action\":\"heating\",\"modes\":[\"heat\",\"off\"]}}";
+        while (*cmd()) ;
+        in(EV_LONG_PRESS, 0);
+        in(EV_LONG_PRESS, 0);                                         /* home */
+        ui_model_set_config(&m, cc, strlen(cc));
+        ui_model_set_state(&m, "climate.nest", nest, strlen(nest));
+        ui_model_set_state(&m, "climate.boiler", boiler, strlen(boiler));
+        ui_service();
+        in(EV_ROTATE, 1); in(EV_ROTATE, 1); in(EV_ROTATE, 1);          /* forecast, glance, the Nest */
+        CHECK(ui_get_mode() == UI_BROWSE && ui_get_sel() == 2, "thermostat stop (sel %d)", ui_get_sel());
+        in(EV_CLICK, 0);
+        CHECK(ui_get_mode() == UI_ADJUST && *cmd() == 0, "click opens the thermostat dial");
+        in(EV_ROTATE, -1);                                            /* low 68 -> 67 */
+        CHECK(*cmd() == 0, "nothing sent while turning");
+        in(EV_CLICK, 0);                                              /* range: on to the high setpoint */
+        CHECK(ui_get_mode() == UI_ADJUST, "click in a range: low -> high");
+        in(EV_ROTATE, 1); in(EV_ROTATE, 1);                           /* high 75 -> 77 */
+        in(EV_CLICK, 0);                                              /* close: the change is sent */
+        CHECK(!strcmp(cmd(), "{\"entity_id\":\"climate.nest\",\"action\":\"set_temperature\",\"low\":67,\"high\":77}") &&
+              ui_get_mode() == UI_BROWSE, "range sent on close");
+        in(EV_CLICK, 0);
+        in(EV_LONG_PRESS, 0);
+        CHECK(ui_get_mode() == UI_CL_MODES, "hold: the mode list");
+        in(EV_ROTATE, 1); in(EV_ROTATE, 1);                           /* Back, Off, Heat, [Cool] */
+        in(EV_CLICK, 0);
+        CHECK(!strcmp(cmd(), "{\"entity_id\":\"climate.nest\",\"action\":\"set_hvac_mode\",\"mode\":\"cool\"}") &&
+              ui_get_mode() == UI_ADJUST, "pick Cool, back to the dial");
+        in(EV_LONG_PRESS, 0);
+        { int k; for (k = 0; k < 9; k++) in(EV_ROTATE, 1); }          /* clamps at the last row: Preset Eco */
+        in(EV_CLICK, 0);
+        CHECK(!strcmp(cmd(), "{\"entity_id\":\"climate.nest\",\"action\":\"set_preset_mode\",\"preset\":\"eco\"}"),
+              "preset Eco");
+        in(EV_CLICK, 0);                                              /* range: low -> high */
+        in(EV_CLICK, 0);                                              /* close */
+        in(EV_ROTATE, 1);                                             /* the boiler (°C, 0.5 steps) */
+        in(EV_CLICK, 0);
+        in(EV_ROTATE, 1); in(EV_ROTATE, 1); in(EV_ROTATE, 1);
+        in(EV_CLICK, 0);
+        CHECK(!strcmp(cmd(), "{\"entity_id\":\"climate.boiler\",\"action\":\"set_temperature\",\"temperature\":22.5}"),
+              "single setpoint in 0.5 °C steps");
+        /* Turning alone sends nothing; leaving without the confirming click drops the change. */
+        in(EV_CLICK, 0);
+        in(EV_ROTATE, 1); in(EV_ROTATE, 1);
+        CHECK(*cmd() == 0, "no command while turning");
+        in(EV_LONG_PRESS, 0);                                         /* to the mode list: dropped */
+        in(EV_LONG_PRESS, 0);                                         /* back to the dial */
+        in(EV_CLICK, 0);                                              /* nothing pending: just closes */
+        CHECK(*cmd() == 0 && ui_get_mode() == UI_BROWSE, "unconfirmed change dropped");
+        in(EV_CLICK, 0);
+        in(EV_ROTATE, 100);
+        for (int k = 0; k < 40; k++) in(EV_ROTATE, 1);
+        in(EV_CLICK, 0);
+        CHECK(strstr(cmd(), "\"temperature\":30}") != NULL, "clamped at the max");
+        while (*cmd()) ;
+    }
+
     ui_close();
     printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
