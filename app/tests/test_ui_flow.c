@@ -366,6 +366,14 @@ int main(void)
         in(EV_CLICK, 0);
         CHECK(!strcmp(cmd(), "{\"entity_id\":\"climate.boiler\",\"action\":\"set_temperature\",\"temperature\":22.5}"),
               "single setpoint in 0.5 °C steps");
+        /* Turning alone sends nothing; leaving without the confirming click drops the change. */
+        in(EV_CLICK, 0);
+        in(EV_ROTATE, 1); in(EV_ROTATE, 1);
+        CHECK(*cmd() == 0, "no command while turning");
+        in(EV_LONG_PRESS, 0);                                         /* to the mode list: dropped */
+        in(EV_LONG_PRESS, 0);                                         /* back to the dial */
+        in(EV_CLICK, 0);                                              /* nothing pending: just closes */
+        CHECK(*cmd() == 0 && ui_get_mode() == UI_BROWSE, "unconfirmed change dropped");
         in(EV_CLICK, 0);
         in(EV_ROTATE, 100);
         for (int k = 0; k < 40; k++) in(EV_ROTATE, 1);

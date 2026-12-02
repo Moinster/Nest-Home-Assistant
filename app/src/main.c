@@ -379,6 +379,15 @@ static int screenshots(const char *dir)
         ui_service();
         ui_force(UI_BROWSE, 3);    rc |= shot(dir, "50-thermostat-heating");
         ui_force(UI_ADJUST, 3);    rc |= shot(dir, "51-thermostat-dial");
+        {   /* turned but not confirmed: the pending setpoint in the accent colour */
+            input_event ev;
+            ev.type = EV_ROTATE; ev.value = 1;
+            ui_on_input(&ev); ui_on_input(&ev);
+            rc |= shot(dir, "56-thermostat-pending");
+            ev.type = EV_LONG_PRESS; ev.value = 0;
+            ui_on_input(&ev);                      /* drop it (mode list), nothing is sent */
+            while (ui_pop_cmd(NULL, 0) > 0) { }
+        }
         ui_force(UI_BROWSE, 4);    rc |= shot(dir, "52-thermostat-range");
         ui_force(UI_ADJUST, 4);    rc |= shot(dir, "53-thermostat-range-dial");
         ui_force(UI_BROWSE, 5);    rc |= shot(dir, "54-thermostat-heat-pump-fan");

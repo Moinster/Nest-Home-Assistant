@@ -143,9 +143,9 @@ supports, inside its state message:
   - Below it, "Inside 70°", the mode and the preset.
   - The ring is orange when heating, blue when cooling, amber when drying, teal for the fan, and grey when idle.
 - **Dial (click):**
-  - Turning changes the setpoint in the entity's `step` (1 °F / 0.5 °C by default), within min/max. It's sent about 1.5 s after you stop turning, or when the dial closes.
-  - In a range, the first click moves from the low setpoint to the high one, and the next click closes. The selected setpoint is drawn in the accent colour.
-  - The dial closes itself after 10 s.
+  - Turning changes the setpoint in the entity's `step` (1 °F / 0.5 °C by default), within min/max. **Nothing is sent while turning**, so the HVAC doesn't chase every notch. The pending value is drawn in the accent colour with "Click: set".
+  - **A click sets it** and closes the dial. In a range, the first click moves from the low setpoint to the high one, and the second sends both.
+  - **Leaving without that click drops the change:** the dial closing itself after 10 s, or holding for the mode list.
 - **Modes (hold):** a list of the entity's HVAC modes, presets (e.g. Eco, Away) and fan modes. Click one to set it, hold to go back.
 - **Commands** (`ui/cmd`):
   - `{"action":"set_temperature","temperature":71}`, or `"low"`/`"high"` for a range

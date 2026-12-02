@@ -41,7 +41,6 @@ static struct {
     int adj_level, adj_dirty, adj_on;   /* the dial: level 0..100, or on/off for plugs */
     double cl_t, cl_lo, cl_hi;          /* thermostat dial: setpoint, or low/high range */
     int cl_sel, cl_dirty, cl_row;       /* range: 0 low / 1 high; unsent change; mode list row */
-    long cl_turn_ms;
     long adj_last_send_ms;
     char cmdq[CMDQ][192];
     int cq_head, cq_n;
@@ -516,7 +515,8 @@ static void draw_climate(const ui_entity *e, int adjust)
         else snprintf(big, sizeof big, "%s - %s", a, b);
     } else if (cl_finite(t)) {
         cl_fmt(a, sizeof a, c, t);
-        snprintf(big, sizeof big, "%s\xc2\xb0", a);
+        if (adjust && U.cl_dirty) snprintf(big, sizeof big, "#%06x %s\xc2\xb0#", P.accent_hex, a);   /* pending */
+        else snprintf(big, sizeof big, "%s\xc2\xb0", a);
     } else snprintf(big, sizeof big, "%s", m >= 0 ? UI_CLM_LABELS[m] : e->state);
     lv_label_set_text(U.e_level, big);
     lv_obj_clear_flag(U.e_level, LV_OBJ_FLAG_HIDDEN);
@@ -547,6 +547,7 @@ static void draw_climate(const ui_entity *e, int adjust)
 static const char *cl_dial_hint(const ui_entity *e)
 {
     if (cl_has_setpoint(e) && cl_is_range(&e->cl) && U.cl_sel == 0) return "Click: high  Hold: modes";
+    if (U.cl_dirty) return "Click: set  Hold: modes";
     return "Hold: modes  Click: back";
 }
 
@@ -988,11 +989,12 @@ ui_action ui_take_action(void)
 static void dial_close(void);
 
 /* ---- the thermostat dial and its mode list ----
- * Dial: turn = setpoint in the entity's step (1 °F / 0.5 °C by default), sent ~1.5 s after
- * the last turn; in a low/high range, click goes from the low to the high setpoint, then
- * back out. Hold opens the list of HVAC modes, presets and fan modes the entity has. */
-
-#define CL_SEND_MS 1500L
+ * Dial: turn = setpoint in the entity's step (1 °F / 0.5 °C by default). Nothing is sent
+ * while turning, so the HVAC doesn't chase every notch: the pending value is drawn in the
+ * accent colour and a click sets it (in a low/high range the first click moves from the
+ * low to the high setpoint, the second sends both). Leaving any other way (the 10 s
+ * timeout, hold for the mode list) drops the change. Hold opens the list of HVAC modes,
+ * presets and fan modes the entity has. */
 
 static void cl_load(const ui_entity *e)
 {
@@ -1044,13 +1046,16 @@ static void climate_input(const ui_entity *e, const input_event *ev)
             U.cl_t = cl_clamp(c, U.cl_t + d, NAN, NAN);
         }
         U.cl_dirty = 1;
-        U.cl_turn_ms = now_ms();
         draw_entity();
     } else if (ev->type == EV_CLICK) {
         if (cl_has_setpoint(e) && cl_is_range(c) && U.cl_sel == 0) { U.cl_sel = 1; draw_entity(); }
-        else dial_close();
+        else {
+            if (U.cl_dirty) cl_send();               /* the click confirms */
+            dial_close();
+        }
     } else if (ev->type == EV_LONG_PRESS) {
-        if (U.cl_dirty) cl_send();
+        U.cl_dirty = 0;                              /* an unconfirmed change is dropped */
+        cl_load(e);
         U.cl_row = 1;
         show(UI_CL_MODES);
     }
@@ -1170,7 +1175,7 @@ static void dial_open(const ui_entity *e)
 static void dial_close(void)
 {
     const ui_entity *e = cur_entity();
-    if (e && e->type == ENT_CLIMATE) { if (U.cl_dirty) cl_send(); }
+    if (e && e->type == ENT_CLIMATE) { U.cl_dirty = 0; cl_load(e); }   /* not confirmed: dropped */
     else if (U.adj_dirty) send_level();
     show(U.focus >= 0 ? UI_ROOM : UI_BROWSE);
 }
@@ -1560,7 +1565,6 @@ void ui_service(void)
 
     if (U.mode == UI_ADJUST) {
         if (U.adj_dirty && now - U.adj_last_send_ms >= LEVEL_SEND_MS) send_level();
-        if (U.cl_dirty && now - U.cl_turn_ms >= CL_SEND_MS) cl_send();   /* thermostat: after turning */
         if (idle > ADJUST_IDLE_MS) dial_close();
     }
     if (U.mode == UI_CL_MODES && idle > ADJUST_IDLE_MS) dial_close();
