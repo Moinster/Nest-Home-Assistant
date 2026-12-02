@@ -122,6 +122,15 @@ def resolve_order(saved: list[str] | None, entities: list[str], rooms: list[str]
     return order
 
 
+def move_screen(order: list[str], token: str, position: int) -> list[str]:
+    """Move one screen to a 1-based position (clamped); unknown tokens leave the order as is."""
+    if token not in order:
+        return list(order)
+    rest = [t for t in order if t != token]
+    i = max(0, min(len(rest), int(position) - 1))
+    return rest[:i] + [token] + rest[i:]
+
+
 # ---- weather -------------------------------------------------------------------------
 
 def _unit(temperature_unit: str | None) -> str:
@@ -301,6 +310,7 @@ __all__ = [
     "glance_label",
     "is_dimmable",
     "layout_payload",
+    "move_screen",
     "pages_payload",
     "theme_payload",
     "valid_hex",

@@ -47,9 +47,15 @@
       },
       "order": {
         "title": "Screen order",
-        "description": "The screens in the order the Nest's ring steps through them. To move one, remove it and add it again: it goes to the end. Screens left out are added back at the end. Home comes before the first screen and Settings after the last.",
+        "description": "The ring steps through the screens in this order (Home comes before the first one, Settings after the last):\n\n{order}\n\nTo move a screen, pick it and its new position, then Submit: the page comes back with the new order, so you can keep moving. When it's right, Submit with no screen picked.",
         "data": {
-          "screen_order": "Screens"
+          "move": "Move this screen",
+          "position": "To position",
+          "reset_order": "Reset to the default order"
+        },
+        "data_description": {
+          "position": "1 = first after Home.",
+          "reset_order": "Forecast, Calendar, Glance, the devices (in the order on the first page), then the rooms."
         }
       },
       "theme": {

@@ -131,3 +131,12 @@ def test_theme_payload():
     assert light["light"] is True and light["accent"] == "#2c70b2"                  # darkened for the pale bg
     assert P.theme_payload("nope", None)["name"] == "Classic"
     assert P.valid_hex("ABCDEF") == "#abcdef" and P.valid_hex("#12345") is None and P.valid_hex(None) is None
+
+
+def test_move_screen():
+    order = ["forecast", "page:calendar", "light.a", "room:k"]
+    assert P.move_screen(order, "room:k", 1) == ["room:k", "forecast", "page:calendar", "light.a"]
+    assert P.move_screen(order, "forecast", 3) == ["page:calendar", "light.a", "forecast", "room:k"]
+    assert P.move_screen(order, "forecast", 99) == ["page:calendar", "light.a", "room:k", "forecast"]
+    assert P.move_screen(order, "forecast", 0) == order
+    assert P.move_screen(order, "light.gone", 1) == order

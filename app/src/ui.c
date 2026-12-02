@@ -286,9 +286,19 @@ static void build(void)
 
 /* ---- drawing ---- */
 
+/* NaN/Inf test on the bit pattern. Not isnan(): on the Nest's 2008 C library it is
+ * unreliable (it read leftover floating-point state, so the home temperature flashed
+ * "--" and then stuck there after other drawing, e.g. the Light theme's sky). */
+static int not_finite(double v)
+{
+    uint64_t b;
+    memcpy(&b, &v, sizeof b);
+    return ((b >> 52) & 0x7ff) == 0x7ff;
+}
+
 static void fmt_temp(char *out, size_t cap, double c)
 {
-    if (isnan(c) || c != c) { snprintf(out, cap, "--"); return; }
+    if (not_finite(c)) { snprintf(out, cap, "--"); return; }
     snprintf(out, cap, "%d", iround(U.fahrenheit ? c * 9.0 / 5.0 + 32.0 : c));
 }
 

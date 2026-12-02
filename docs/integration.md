@@ -32,7 +32,7 @@ delete it**. Otherwise both answer the Nest.
 | Weather | Home screen backdrop, outdoor temperature, Forecast screen. |
 | Calendars | Calendar screen with the next 5 events of the coming 7 days. |
 | Glance entities | Up to 5 entities shown as name + value. The name comes from HA (rename the entity to change it), without the device name in front. |
-| Screen order (2nd page) | The order of all screens: Forecast, Calendar, Glance, each device and each room. Home is always first and Settings last. |
+| Screen order (2nd page) | The order of all screens: Forecast, Calendar, Glance, each device and each room. The page lists the current order; pick a screen and its new position to move it (the page comes back so you can keep moving), or reset to the default. Submit with no screen picked when it's right. Home is always first and Settings last. |
 | Theme (3rd page) | Classic (the original black), Midnight, Warm, Light or High contrast. |
 | Accent colour (3rd page) | The theme's own, Nest orange, blue, green, purple, teal, red, or a custom `#rrggbb`. Used for lights that are on, rings and highlights. On the Light theme it is drawn a little darker so it stays readable. |
 
