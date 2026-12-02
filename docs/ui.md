@@ -49,7 +49,7 @@ below, 165 automated checks). Not run on the Nest yet.
 container's UTC time.)
 
 - **Home:** clock, room temperature (°F by default, `--units C`), and humidity from the
-  backplate. The orange ring shows the temperature on a 50–90 °F scale.
+  backplate.
 - **Weather:** once HA sends the weather, the home screen gets a dark sky gradient
   (blue by day, navy at night) with a faded picture at the top: sun, moon and stars,
   clouds, rain, snow, fog, wind lines or a lightning bolt. Below the room temperature it
@@ -86,7 +86,8 @@ container's UTC time.)
   is on, otherwise all on), then each light. Click a light to open its dial (below); it
   controls only that light, and a click goes back to the list.
 - **Browse:** one entity per screen. **Turn** the ring to step through the entities
-  (wraps around). **Click** opens the device's dial, or runs a scene/script.
+  (Home sits between the last stop, Settings, and the first one; it has no number).
+  **Click** opens the device's dial, or runs a scene/script.
   **Long-press** goes back home.
 - **The dial** (one control for every device, thick ring and big % or On/Off):
   - **Turn**, dimmable lights and speakers: brightness or volume in 5 % steps, down to 0 %
@@ -96,6 +97,8 @@ container's UTC time.)
     clockwise = on, counter-clockwise = off.
   - **Long-press:** on/off (play/pause for a speaker).
   - **Click** (or 10 s idle): close the dial, back to browsing or the room list.
+- **Long text** (names, calendar events, glance values, the selected room row) scrolls
+  sideways instead of being cut off, pausing ~1.5 s at the start of each loop.
 - **Idle:** after 30 s with no input the screen returns home and dims to 20 %. After 2 min
   the backlight turns off. Motion (the backplate's far PIR, someone walking up) or a hand near the screen (near-PIR) or the ring wakes it. A
   ring turn or click while the screen is off only wakes it, so nothing is toggled blind.

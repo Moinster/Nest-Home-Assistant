@@ -43,7 +43,7 @@ static struct {
     int cq_head, cq_n;
     char last_clock[12];
     /* widgets */
-    lv_obj_t *home, *clock, *temp, *temp_unit, *hum, *hint, *temp_arc, *wx_layer, *outside, *hilo;
+    lv_obj_t *home, *clock, *temp, *temp_unit, *hum, *hint, *wx_layer, *outside, *hilo;
     char wx_drawn[32];        /* condition + night the backdrop was drawn for */
     lv_obj_t *ent, *e_arc, *e_icon, *e_name, *e_state, *e_level, *e_pos, *e_hint;
     lv_obj_t *fcv, *pgv;      /* forecast and list (calendar/glance) views, rebuilt on draw */
@@ -61,6 +61,8 @@ static struct {
 static void show(ui_mode m);
 static void push_cmd(const char *json);
 static void send_level(void);
+static void scroll_label(lv_obj_t *l);
+static void set_text_keep(lv_obj_t *l, const char *txt);
 
 /* The ring steps through "slots": forecast, info pages, then the HA entities.
  * Slots without data are skipped. */
@@ -188,8 +190,6 @@ static void build(void)
     lv_obj_set_size(U.wx_layer, DISP_W, DISP_H);
     lv_obj_set_pos(U.wx_layer, 0, 0);
     lv_obj_clear_flag(U.wx_layer, LV_OBJ_FLAG_SCROLLABLE);
-    U.temp_arc = ring_arc(U.home, 296, 6);
-    lv_obj_set_style_arc_color(U.temp_arc, C_TEMP, LV_PART_INDICATOR);
     /* Positions are set in layout_home(): with weather the art takes the top and the
      * clock moves to the bottom. */
     U.clock = label(U.home, &lv_font_montserrat_28, C_DIM, 0);
@@ -205,7 +205,7 @@ static void build(void)
     U.e_arc = ring_arc(U.ent, 296, 14);
     U.e_icon = label(U.ent, &lv_font_montserrat_28, C_DIM, -70);
     U.e_name = label(U.ent, &lv_font_montserrat_28, C_TEXT, -22);
-    lv_label_set_long_mode(U.e_name, LV_LABEL_LONG_DOT);
+    scroll_label(U.e_name);
     lv_obj_set_width(U.e_name, 220);
     U.e_state = label(U.ent, &lv_font_montserrat_20, C_DIM, 18);
     U.e_level = label(U.ent, &lv_font_montserrat_48, C_TEXT, 22);
@@ -287,7 +287,7 @@ static void draw_weather(void)
 static void draw_home(void)
 {
     char t[16], h[32];
-    double c = U.sensors.temperature_c, lo = U.fahrenheit ? 50 : 10, hi = U.fahrenheit ? 90 : 32;
+    double c = U.sensors.temperature_c;
     fmt_temp(t, sizeof t, c);
     lv_label_set_text(U.temp, t);
     lv_label_set_text(U.temp_unit, U.fahrenheit ? "°F" : "°C");
@@ -297,11 +297,6 @@ static void draw_home(void)
     else
         snprintf(h, sizeof h, "Humidity --");
     lv_label_set_text(U.hum, h);
-    if (c == c) {
-        double v = U.fahrenheit ? c * 9.0 / 5.0 + 32.0 : c;
-        int pct = (int)((v - lo) * 100.0 / (hi - lo));
-        lv_arc_set_value(U.temp_arc, pct < 0 ? 0 : pct > 100 ? 100 : pct);
-    }
     lv_label_set_text(U.hint, U.model && U.model->n ? "Turn to control" : "No entities from HA yet");
     draw_weather();
     U.drawn_sensors_ver = U.sensors_ver;
@@ -355,7 +350,7 @@ static void draw_entity(void)
 
     lv_label_set_text(U.e_icon, icon_for(e->type));
     lv_obj_set_style_text_color(U.e_icon, e->on || e->type == ENT_SCENE ? col : C_DIM, 0);
-    lv_label_set_text(U.e_name, e->name);
+    set_text_keep(U.e_name, e->name);
 
     lv_obj_set_style_arc_color(U.e_arc, (adjust ? level > 0 : e->on) ? col : C_DIM, LV_PART_INDICATOR);
     lv_obj_set_style_arc_width(U.e_arc, adjust ? 22 : 10, LV_PART_INDICATOR);
@@ -394,6 +389,30 @@ static lv_obj_t *at(lv_obj_t *parent, const lv_font_t *f, lv_color_t col, int x,
     lv_label_set_text(l, txt);
     lv_obj_align(l, LV_ALIGN_CENTER, x, y);
     return l;
+}
+
+/* Text too long for its box scrolls sideways (marquee) instead of ending in "...":
+ * it waits ~1.5 s at the start of every loop so the beginning is readable.
+ * Text that fits does not move. */
+static void scroll_label(lv_obj_t *l)
+{
+    static lv_anim_t tmpl;
+    static int ready;
+    if (!ready) {
+        lv_anim_init(&tmpl);
+        lv_anim_set_delay(&tmpl, 1500);
+        lv_anim_set_repeat_delay(&tmpl, 1500);
+        ready = 1;
+    }
+    lv_label_set_long_mode(l, LV_LABEL_LONG_SCROLL_CIRCULAR);
+    lv_obj_set_style_anim(l, &tmpl, 0);
+    lv_obj_set_style_anim_speed(l, 35, 0);   /* px/s */
+}
+
+/* Set text only when it changed, so a scrolling label does not restart on every redraw. */
+static void set_text_keep(lv_obj_t *l, const char *txt)
+{
+    if (strcmp(lv_label_get_text(l), txt)) lv_label_set_text(l, txt);
 }
 
 static void pos_label(lv_obj_t *parent)
@@ -463,8 +482,8 @@ static void draw_page(int idx)
                          glance ? C_DIM : C_TEXT, 0, glance ? y - 8 : y, it->label);
         lv_obj_t *b = at(U.pgv, glance ? &lv_font_montserrat_20 : &lv_font_montserrat_14,
                          glance ? C_TEXT : C_DIM, 0, glance ? y + 12 : y + 20, it->value);
-        lv_label_set_long_mode(a, LV_LABEL_LONG_DOT);
-        lv_label_set_long_mode(b, LV_LABEL_LONG_DOT);
+        scroll_label(a);
+        scroll_label(b);
         lv_obj_set_size(a, 230, lv_font_get_line_height(lv_obj_get_style_text_font(a, 0)));
         lv_obj_set_size(b, 230, lv_font_get_line_height(lv_obj_get_style_text_font(b, 0)));
         lv_obj_align(a, LV_ALIGN_CENTER, 0, glance ? y - 8 : y);
@@ -857,7 +876,7 @@ static void draw_room_list(void)
             val = st;
         }
         l = at(U.roomv, &lv_font_montserrat_20, sel ? C_TEXT : C_DIM, 0, y, name);
-        lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+        if (sel) scroll_label(l); else lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
         lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_LEFT, 0);
         lv_obj_set_size(l, 175, lv_font_get_line_height(&lv_font_montserrat_20));
         lv_obj_align(l, LV_ALIGN_CENTER, -32, y);
@@ -1013,8 +1032,11 @@ void ui_on_input(const input_event *ev)
         break;
     case UI_BROWSE:
         if (ev->type == EV_ROTATE) {
-            if (n == 0) { show(UI_HOME); break; }
-            U.sel = ((U.sel + (ev->value > 0 ? 1 : -1)) % n + n) % n;
+            /* Home sits between the last stop (Settings) and the first one: it is part of
+             * the rotation but not a numbered stop. */
+            int next = U.sel + (ev->value > 0 ? 1 : -1);
+            if (n == 0 || next < 0 || next >= n) { show(UI_HOME); break; }
+            U.sel = next;
             draw_slot();
         } else if (ev->type == EV_CLICK) {
             if (slot_at(U.sel).k == SL_SETTINGS) { U.set_row = R_WIFI; show(UI_SETTINGS); break; }
