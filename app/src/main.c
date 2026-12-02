@@ -77,6 +77,9 @@ static void on_msg(const char *topic, const char *payload, size_t len, void *ctx
         ui_model_set_forecast(mx->model, payload, len);
     } else if (!strcmp(topic, "pages")) {
         ui_model_set_pages(mx->model, payload, len);
+    } else if (!strcmp(topic, "theme")) {
+        if (ui_model_set_theme(mx->model, payload, len) < 0) LOGI("ui: theme ignored (malformed)");
+        else LOGI("ui: theme %s", mx->model->theme.name);
     } else if (!strcmp(topic, "layout")) {
         int n = ui_model_set_layout(mx->model, payload, len);
         if (n < 0) LOGI("ui: layout ignored (malformed)");
@@ -316,6 +319,33 @@ static int screenshots(const char *dir)
         ui_service();
         ui_force(UI_BROWSE, 3); rc |= shot(dir, "31-room");
         ui_force(UI_ROOM, 3);   rc |= shot(dir, "32-room-list");
+
+        /* Themes (ui/theme): the same presets the HA integration offers. */
+        {
+            static const char *const themes[][2] = {
+                { "midnight", "{\"name\":\"Midnight\",\"bg\":\"#060d1f\",\"surface\":\"#1c2a47\",\"text\":\"#e6edfb\","
+                              "\"dim\":\"#8595b5\",\"faint\":\"#18233a\",\"accent\":\"#5aa9ff\"}" },
+                { "warm",     "{\"name\":\"Warm\",\"bg\":\"#140d08\",\"surface\":\"#3b2a1e\",\"text\":\"#f7ecdf\","
+                              "\"dim\":\"#a89078\",\"faint\":\"#2e2219\",\"accent\":\"#ff8c42\"}" },
+                { "light",    "{\"name\":\"Light\",\"bg\":\"#f4f3ef\",\"surface\":\"#dcdfe5\",\"text\":\"#1b1b1b\","
+                              "\"dim\":\"#5f5f5f\",\"faint\":\"#d4d4d0\",\"accent\":\"#d97a00\",\"light\":true}" },
+                { "contrast", "{\"name\":\"High contrast\",\"bg\":\"#000000\",\"surface\":\"#3a3a3a\",\"text\":\"#ffffff\","
+                              "\"dim\":\"#d6d6d6\",\"faint\":\"#4a4a4a\",\"accent\":\"#ffd000\"}" },
+            };
+            size_t t;
+            char name[48];
+            for (t = 0; t < sizeof themes / sizeof themes[0]; t++) {
+                ui_model_set_theme(&g_model, themes[t][1], strlen(themes[t][1]));
+                ui_force(UI_HOME, 0); ui_service();
+                snprintf(name, sizeof name, "40-theme-%s-home", themes[t][0]);   rc |= shot(dir, name);
+                ui_force(UI_BROWSE, 3);
+                snprintf(name, sizeof name, "41-theme-%s-room", themes[t][0]);   rc |= shot(dir, name);
+                ui_force(UI_ROOM, 3);
+                snprintf(name, sizeof name, "42-theme-%s-list", themes[t][0]);   rc |= shot(dir, name);
+            }
+            ui_model_set_theme(&g_model, "", 0);
+            ui_force(UI_HOME, 0); ui_service();
+        }
     }
     LOGI("screenshots written to %s (%s)", dir, rc ? "with errors" : "ok");
     return rc;

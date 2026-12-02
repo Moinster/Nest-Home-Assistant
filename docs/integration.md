@@ -1,7 +1,7 @@
 # Home Assistant integration: Nest HA Hub
 
 `custom_components/nest_ha_hub` drives the screen of a Nest running the nest-ha app. It
-replaces the [blueprint](../ha/blueprints/nest_ha_screen.yaml) and does the same job:
+replaced the project's earlier automation blueprint and does the same job:
 - picks what the Nest shows
 - publishes it over MQTT
 - carries out the commands from the Nest's ring, **only for the entities you picked**
@@ -20,8 +20,8 @@ The JSON on the wire is the same, so the Nest app works with either.
 5. Open the Nest's **Configure** to pick what it shows (see below). The Nest gets the new
    screens straight away.
 
-If you used the blueprint before, **disable its automation** once the integration is set
-up. Otherwise both answer the Nest.
+If you still have an automation made from the old "Nest HA screen" blueprint, **disable or
+delete it**. Otherwise both answer the Nest.
 
 ## Options
 
@@ -33,6 +33,8 @@ up. Otherwise both answer the Nest.
 | Calendars | Calendar screen with the next 5 events of the coming 7 days. |
 | Glance entities | Up to 5 entities shown as name + value. The name comes from HA (rename the entity to change it), without the device name in front. |
 | Screen order (2nd page) | The order of all screens: Forecast, Calendar, Glance, each device and each room. Home is always first and Settings last. |
+| Theme (3rd page) | Classic (the original black), Midnight, Warm, Light or High contrast. |
+| Accent colour (3rd page) | The theme's own, Nest orange, blue, green, purple, teal, red, or a custom `#rrggbb`. Used for lights that are on, rings and highlights. On the Light theme it is drawn a little darker so it stays readable. |
 
 The Nest's own settings (brightness, ring click, ring speed, units, Wi-Fi) stay on the
 Nest, under its Settings screen.
@@ -75,7 +77,7 @@ scripts/test-integration.sh
 ```
 
 They cover:
-- the payloads, matching the blueprint's JSON
+- the payloads (the JSON the Nest expects, including themes)
 - the command allow-list
 - the config flow: discovery, manual add, duplicates
 - the options flow: the glance limit and the order

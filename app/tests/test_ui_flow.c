@@ -298,6 +298,19 @@ int main(void)
         while (*cmd()) ;
     }
 
+    /* A theme from HA applies live: same screen, nothing sent. */
+    {
+        static const char th[] = "{\"name\":\"Light\",\"bg\":\"#f4f3ef\",\"text\":\"#1b1b1b\",\"light\":true}";
+        ui_mode mode = ui_get_mode();
+        int sel = ui_get_sel();
+        ui_model_set_theme(&m, th, strlen(th));
+        ui_service();
+        CHECK(ui_get_mode() == mode && ui_get_sel() == sel && *cmd() == 0, "theme applied in place");
+        ui_model_set_theme(&m, "", 0);
+        ui_service();
+        CHECK(ui_get_mode() == mode && ui_get_sel() == sel, "back to classic in place");
+    }
+
     /* Settings -> Restart needs a second click. */
     in(EV_CLICK, 0);                                              /* settings list, row Wi-Fi */
     { int k; for (k = 0; k < 12; k++) in(EV_ROTATE, 1); }         /* clamps at the last row: Restart */

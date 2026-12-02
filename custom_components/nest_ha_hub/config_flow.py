@@ -30,24 +30,32 @@ from homeassistant.helpers.selector import (
 from homeassistant.helpers.service_info.mqtt import MqttServiceInfo
 
 from .const import (
+    ACCENT_CUSTOM,
+    ACCENT_THEME,
+    ACCENTS,
+    CONF_ACCENT,
+    CONF_ACCENT_HEX,
     CONF_CALENDARS,
     CONF_ENTITIES,
     CONF_GLANCE,
     CONF_NODE_ID,
     CONF_ORDER,
     CONF_ROOMS,
+    CONF_THEME,
     CONF_WEATHER,
     DEFAULT_NODE_ID,
+    DEFAULT_THEME,
     DOMAIN,
     ENTITY_DOMAINS,
     GLANCE_MAX,
     ROOM_PREFIX,
+    THEMES,
     TOKEN_CALENDAR,
     TOKEN_FORECAST,
     TOKEN_GLANCE,
     TOPIC_PREFIX,
 )
-from .payloads import resolve_order
+from .payloads import resolve_order, valid_hex
 
 NODE_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
@@ -106,7 +114,7 @@ class NestHubConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class NestHubOptionsFlow(OptionsFlow):
-    """What the Nest shows: two pages, the picks and then their order."""
+    """What the Nest shows: the picks, their order, then the theme."""
 
     def __init__(self) -> None:
         self._picks: dict[str, Any] = {}
@@ -139,7 +147,8 @@ class NestHubOptionsFlow(OptionsFlow):
         if user_input is not None:
             # Screens left out of the list are put back at the end: this page orders, it doesn't hide.
             order = resolve_order(list(user_input.get(CONF_ORDER, [])), entities, rooms, has_cal, has_glance)
-            return self.async_create_entry(data={**p, CONF_ORDER: order})
+            self._picks = {**p, CONF_ORDER: order}
+            return await self.async_step_theme()
         order = resolve_order(self.config_entry.options.get(CONF_ORDER), entities, rooms, has_cal, has_glance)
         schema = vol.Schema({
             vol.Optional(CONF_ORDER, default=order): SelectSelector(SelectSelectorConfig(
@@ -147,6 +156,30 @@ class NestHubOptionsFlow(OptionsFlow):
                 multiple=True, mode=SelectSelectorMode.DROPDOWN)),
         })
         return self.async_show_form(step_id="order", data_schema=schema)
+
+    async def async_step_theme(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Screen colours: a preset theme and an accent (the theme's own, a preset or custom)."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            accent = user_input.get(CONF_ACCENT, ACCENT_THEME)
+            hex_ = valid_hex(user_input.get(CONF_ACCENT_HEX))
+            if accent == ACCENT_CUSTOM and not hex_:
+                errors[CONF_ACCENT_HEX] = "invalid_color"
+            else:
+                data = {**self._picks, CONF_THEME: user_input.get(CONF_THEME, DEFAULT_THEME), CONF_ACCENT: accent}
+                if hex_:
+                    data[CONF_ACCENT_HEX] = hex_
+                return self.async_create_entry(data=data)
+        opts = self.config_entry.options
+        schema = self.add_suggested_values_to_schema(vol.Schema({
+            vol.Required(CONF_THEME, default=DEFAULT_THEME): SelectSelector(SelectSelectorConfig(
+                options=list(THEMES), translation_key=CONF_THEME, mode=SelectSelectorMode.LIST)),
+            vol.Required(CONF_ACCENT, default=ACCENT_THEME): SelectSelector(SelectSelectorConfig(
+                options=[ACCENT_THEME, *ACCENTS, ACCENT_CUSTOM], translation_key=CONF_ACCENT,
+                mode=SelectSelectorMode.DROPDOWN)),
+            vol.Optional(CONF_ACCENT_HEX): TextSelector(),
+        }), user_input or {k: opts[k] for k in (CONF_THEME, CONF_ACCENT, CONF_ACCENT_HEX) if k in opts})
+        return self.async_show_form(step_id="theme", data_schema=schema, errors=errors)
 
     def _label(self, token: str) -> str:
         if token == TOKEN_FORECAST:

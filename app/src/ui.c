@@ -175,14 +175,31 @@ static int iround(double v)
 }
 
 /* ---- colours / helpers ---- */
-#define C_BG      lv_color_hex(0x000000)
-#define C_TEXT    lv_color_hex(0xf2f2f2)
-#define C_DIM     lv_color_hex(0x8a8a8a)
-#define C_FAINT   lv_color_hex(0x2a2a2a)
-#define C_LIGHT   lv_color_hex(0xffb030)
+/* Theme colours (ui/theme from HA; the classic look until one arrives). Device-type
+ * colours (speakers blue, switches green) stay the same in every theme. */
+static struct { lv_color_t bg, surface, text, dim, faint, accent, edit; int light; unsigned ver; } P;
+#define C_BG      P.bg
+#define C_TEXT    P.text
+#define C_DIM     P.dim
+#define C_FAINT   P.faint
+#define C_SURF    P.surface
+#define C_LIGHT   P.accent      /* lights on, highlights, the PIN */
+#define C_EDIT    P.edit        /* the pill of a setting being changed */
 #define C_MEDIA   lv_color_hex(0x40a0ff)
 #define C_SWITCH  lv_color_hex(0x50d070)
-#define C_TEMP    lv_color_hex(0xff7a30)
+
+static void palette_from(const ui_theme *t)
+{
+    P.bg = lv_color_hex(t->bg);
+    P.surface = lv_color_hex(t->surface);
+    P.text = lv_color_hex(t->text);
+    P.dim = lv_color_hex(t->dim);
+    P.faint = lv_color_hex(t->faint);
+    P.accent = lv_color_hex(t->accent);
+    P.edit = lv_color_mix(P.accent, P.bg, 90);   /* ~35 % accent over the background */
+    P.light = t->light;
+    ui_weather_set_theme(t->bg, t->light);
+}
 
 static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, lv_color_t col, lv_coord_t y)
 {
@@ -225,6 +242,9 @@ static lv_obj_t *page(void)
 static void build(void)
 {
     lv_obj_t *scr = lv_scr_act();
+    ui_theme classic;
+    ui_theme_default(&classic);
+    palette_from(&classic);
     lv_obj_set_style_bg_color(scr, C_BG, 0);
     lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
 
@@ -493,7 +513,7 @@ static void draw_forecast(void)
     for (i = 0; i < rows; i++) {
         const ui_fc_day *d = &f->d[i];
         int y = y0 + i * 34;
-        at(U.fcv, &lv_font_montserrat_20, i ? C_TEXT : lv_color_hex(0xffffff), -92, y, i ? d->day : "Today");
+        at(U.fcv, &lv_font_montserrat_20, C_TEXT, -92, y, i ? d->day : "Today");
         ui_weather_icon(U.fcv, 160 - 40, 160 + y, 28, d->cond, 0);
         if (d->rain >= 20) {
             snprintf(buf, sizeof buf, "%d%%", d->rain);
@@ -608,7 +628,7 @@ static void draw_settings_list(void)
             lv_obj_set_size(pill, 260, 36);
             lv_obj_align(pill, LV_ALIGN_CENTER, 0, y);
             lv_obj_set_style_radius(pill, 18, 0);
-            lv_obj_set_style_bg_color(pill, lv_color_hex(U.mode == UI_SET_EDIT ? 0x5a4410 : 0x2a2f38), 0);
+            lv_obj_set_style_bg_color(pill, U.mode == UI_SET_EDIT ? C_EDIT : C_SURF, 0);
             lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
         }
         row_value(r, val, sizeof val);
@@ -635,7 +655,7 @@ static void back_button(lv_obj_t *parent, int y)
     lv_obj_set_size(pill, 120, 32);
     lv_obj_align(pill, LV_ALIGN_CENTER, 0, y);
     lv_obj_set_style_radius(pill, 16, 0);
-    lv_obj_set_style_bg_color(pill, lv_color_hex(0x2a2f38), 0);
+    lv_obj_set_style_bg_color(pill, C_SURF, 0);
     lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
     at(parent, &lv_font_montserrat_20, C_TEXT, 0, y, LV_SYMBOL_LEFT "  Back");
 }
@@ -927,7 +947,7 @@ static void draw_room_list(void)
             lv_obj_set_size(pill, 260, 36);
             lv_obj_align(pill, LV_ALIGN_CENTER, 0, y);
             lv_obj_set_style_radius(pill, 18, 0);
-            lv_obj_set_style_bg_color(pill, lv_color_hex(0x2a2f38), 0);
+            lv_obj_set_style_bg_color(pill, C_SURF, 0);
             lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
         }
         if (r == 0) { name = LV_SYMBOL_LEFT "  Back"; val = ""; }
@@ -1151,6 +1171,22 @@ void ui_set_sensors(const sensor_state *s)
     U.sensors_ver++;
 }
 
+/* A new theme: recolour what is built once, then redraw the current screen. */
+static void apply_theme(const ui_theme *t)
+{
+    lv_obj_t *dim[] = { U.clock, U.temp_unit, U.hum, U.outside, U.hilo, U.hint,
+                        U.e_icon, U.e_state, U.e_hint, U.e_pos };
+    lv_obj_t *text[] = { U.temp, U.e_name, U.e_level };
+    size_t i;
+    palette_from(t);
+    lv_obj_set_style_bg_color(lv_scr_act(), C_BG, 0);
+    for (i = 0; i < sizeof dim / sizeof dim[0]; i++) lv_obj_set_style_text_color(dim[i], C_DIM, 0);
+    for (i = 0; i < sizeof text / sizeof text[0]; i++) lv_obj_set_style_text_color(text[i], C_TEXT, 0);
+    lv_obj_set_style_arc_color(U.e_arc, C_FAINT, LV_PART_MAIN);
+    U.wx_drawn[0] = 0;                         /* the sky blends into the new background */
+    if (U.mode == UI_HOME) draw_home(); else show(U.mode);
+}
+
 void ui_set_model(const ui_model *m)
 {
     U.model = m;
@@ -1166,6 +1202,7 @@ void ui_service(void)
 
     if (U.model && U.model->version != U.model_ver) {
         U.model_ver = U.model->version;
+        if (U.model->theme_version != P.ver) { P.ver = U.model->theme_version; apply_theme(&U.model->theme); }
         if (U.mode != UI_HOME) {
             /* The rotation may have changed (new layout, entities, pages): stay on the
              * same screen wherever it moved to, or go home if it is gone. */

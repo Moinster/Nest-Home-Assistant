@@ -43,7 +43,8 @@ app with ours.
   installed from HACS). It finds the Nest over MQTT, and you pick its devices, rooms,
   weather, calendars, glance items and the order of the screens in HA's settings. It
   feeds the screen and carries out the ring's commands, **only for the entities you
-  picked**. The older [blueprint](ha/blueprints/nest_ha_screen.yaml) still works.
+  picked**. Pick a **theme** (Classic, Midnight, Warm, Light, High contrast) and an accent
+  colour there too.
 
 ## Hardware
 
@@ -65,7 +66,7 @@ app with ours.
 | 4a | Inventory of the device over SSH | **Done** ([device-inventory.md](docs/device-inventory.md)) |
 | 4b | Decode the backplate serial protocol | **Done**, confirmed byte by byte from a capture ([backplate-protocol.md](docs/backplate-protocol.md)) |
 | 4c | Backplate driver | **Works on the Nest**: temperature, humidity, occupancy and ring events in HA |
-| 4d | Screen UI + HA blueprint | **Works on the Nest** (first run 2026-12-01): home screen, weather, ring control of HA lights ([ui.md](docs/ui.md)) |
+| 4d | Screen UI + HA integration | **Works on the Nest** (first run 2026-12-01): home screen, weather, ring control of HA lights ([ui.md](docs/ui.md)) |
 | 4f | Ring speed + click sound, Settings + Wi-Fi setup page | Built and tested on the PC, in review; next on-device run |
 | 5 | Run our app at boot instead of the Nest's own | Next: today the app runs in test sessions, and a reboot brings the Nest's app back |
 | 4e | ESP32 smart base | Parked |
@@ -122,7 +123,6 @@ app/           nest-ha: the on-device app (C, gnu99; only dependency is vendored
   third_party/   LVGL v8.3.11 (MIT)
 custom_components/nest_ha_hub/  Home Assistant integration (HACS), see docs/integration.md
 tests_ha/      its tests (scripts/test-integration.sh, in Docker)
-ha/            the older Home Assistant blueprint for the screen
 docs/          Plan, hardware notes, protocol, UI, guides, screenshots
 toolchain/     Docker image with the ARM toolchain
 scripts/       Build, test and deploy helpers

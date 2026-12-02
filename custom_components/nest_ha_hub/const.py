@@ -12,6 +12,9 @@ CONF_WEATHER = "weather_entity"
 CONF_CALENDARS = "calendars"
 CONF_GLANCE = "glance_entities"
 CONF_ORDER = "screen_order"
+CONF_THEME = "theme"
+CONF_ACCENT = "accent"
+CONF_ACCENT_HEX = "accent_hex"
 
 DEFAULT_NODE_ID = "nest_ha"
 TOPIC_PREFIX = "nest_ha"
@@ -34,3 +37,30 @@ ROOM_PREFIX = "room:"
 
 WEATHER_INTERVAL_MIN = 30
 PAGES_INTERVAL_MIN = 5
+
+# Themes: screen colours sent to the Nest on ui/theme. "accent" is the theme's own accent.
+THEMES: dict[str, dict] = {
+    "classic": {"name": "Classic", "bg": "#000000", "surface": "#2a2f38", "text": "#f2f2f2",
+                "dim": "#8a8a8a", "faint": "#2a2a2a", "accent": "#ffb030", "light": False},
+    "midnight": {"name": "Midnight", "bg": "#060d1f", "surface": "#1c2a47", "text": "#e6edfb",
+                 "dim": "#8595b5", "faint": "#18233a", "accent": "#5aa9ff", "light": False},
+    "warm": {"name": "Warm", "bg": "#140d08", "surface": "#3b2a1e", "text": "#f7ecdf",
+             "dim": "#a89078", "faint": "#2e2219", "accent": "#ff8c42", "light": False},
+    "light": {"name": "Light", "bg": "#f4f3ef", "surface": "#dcdfe5", "text": "#1b1b1b",
+              "dim": "#5f5f5f", "faint": "#d4d4d0", "accent": "#d97a00", "light": True},
+    "high_contrast": {"name": "High contrast", "bg": "#000000", "surface": "#3a3a3a", "text": "#ffffff",
+                      "dim": "#d6d6d6", "faint": "#4a4a4a", "accent": "#ffd000", "light": False},
+}
+DEFAULT_THEME = "classic"
+
+# Accent choices ("theme" = the theme's own accent, "custom" = accent_hex).
+ACCENTS: dict[str, str] = {
+    "nest_orange": "#ffb030",
+    "blue": "#40a0ff",
+    "green": "#50d070",
+    "purple": "#b07cff",
+    "teal": "#2ec4b6",
+    "red": "#ff5a5a",
+}
+ACCENT_THEME = "theme"
+ACCENT_CUSTOM = "custom"

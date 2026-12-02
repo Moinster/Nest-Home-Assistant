@@ -1,8 +1,8 @@
 """JSON payloads for the Nest's screen, built from plain data.
 
 No Home Assistant imports here, so these are unit-tested on their own. The shapes are
-the same as the ones the blueprint (ha/blueprints/nest_ha_screen.yaml) sends; the topics
-are described in docs/ui.md.
+the same as the ones the project's earlier automation blueprint sent; the topics are
+described in docs/ui.md.
 """
 
 from __future__ import annotations
@@ -77,7 +77,7 @@ def entities_payload(entities: Iterable[tuple[str, str]], room_items: Iterable[d
     return out
 
 
-def layout_payload(order: Iterable[str], room_names: dict[str, str]) -> dict[str, Any]:
+def layout_payload(order: Iterable[str], room_names: dict[str, str], theme: str | None = None) -> dict[str, Any]:
     """ui/layout from the screen order tokens.
 
     Tokens: "forecast", "page:calendar", "page:glance", an entity id, or "room:<area_id>"
@@ -96,11 +96,11 @@ def layout_payload(order: Iterable[str], room_names: dict[str, str]) -> dict[str
                 screens.append({"type": "room", "name": name})
         elif "." in tok:
             screens.append({"type": "entity", "entity_id": tok})
-    return {"version": LAYOUT_VERSION, "theme": None, "screens": screens}
+    return {"version": LAYOUT_VERSION, "theme": theme, "screens": screens}
 
 
 def default_order(entities: list[str], rooms: list[str], has_calendar: bool, has_glance: bool) -> list[str]:
-    """The blueprint's order: forecast, calendar, glance, entities, rooms."""
+    """The default order: forecast, calendar, glance, entities, rooms."""
     order = [TOKEN_FORECAST]
     if has_calendar:
         order.append(TOKEN_CALENDAR)
@@ -221,6 +221,39 @@ def pages_payload(calendar: list[dict[str, str]] | None, glance: list[dict[str, 
     return pages
 
 
+# ---- theme ---------------------------------------------------------------------------
+
+def valid_hex(color: str | None) -> str | None:
+    """'#AbC123' / 'abc123' -> '#abc123'; None if not a 6-digit hex colour."""
+    if not isinstance(color, str):
+        return None
+    c = color.strip().lstrip("#").lower()
+    if len(c) != 6 or any(ch not in "0123456789abcdef" for ch in c):
+        return None
+    return "#" + c
+
+
+def _darken(color: str, f: float) -> str:
+    r, g, b = (int(color[i:i + 2], 16) for i in (1, 3, 5))
+    return "#" + "".join(f"{int(v * (1 - f)):02x}" for v in (r, g, b))
+
+
+def theme_payload(theme: str | None, accent: str | None, accent_hex: str | None = None) -> dict[str, Any]:
+    """ui/theme: resolved colours for the Nest (it needs no list of presets).
+
+    accent: "theme" (the preset's own), "custom" (accent_hex) or a key of ACCENTS. On a light
+    theme a picked accent is darkened so it stays readable on the pale background.
+    """
+    from .const import ACCENT_CUSTOM, ACCENTS, DEFAULT_THEME, THEMES
+
+    preset = THEMES.get(theme or DEFAULT_THEME, THEMES[DEFAULT_THEME])
+    out: dict[str, Any] = {"version": LAYOUT_VERSION, **preset}
+    picked = ACCENTS.get(accent or "") or (valid_hex(accent_hex) if accent == ACCENT_CUSTOM else None)
+    if picked:
+        out["accent"] = _darken(picked, 0.3) if preset["light"] else picked
+    return out
+
+
 # ---- commands from the ring ----------------------------------------------------------
 
 def command_to_service(cmd: Any, allowed: Iterable[str]) -> tuple[str, str, dict[str, Any]] | None:
@@ -269,6 +302,8 @@ __all__ = [
     "is_dimmable",
     "layout_payload",
     "pages_payload",
+    "theme_payload",
+    "valid_hex",
     "resolve_order",
     "room_light_name",
     "state_payload",

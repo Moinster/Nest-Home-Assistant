@@ -51,10 +51,48 @@
         "data": {
           "screen_order": "Screens"
         }
+      },
+      "theme": {
+        "title": "Theme",
+        "description": "Colours of the Nest's screen. It changes as soon as you submit, with no restart. The weather sky on the home screen follows the theme.",
+        "data": {
+          "theme": "Theme",
+          "accent": "Accent colour",
+          "accent_hex": "Custom accent"
+        },
+        "data_description": {
+          "theme": "Classic is the original look.",
+          "accent": "Used for lights that are on, rings and highlights. On the Light theme it is drawn a little darker so it stays readable.",
+          "accent_hex": "Only for Custom: a colour like #ff8800."
+        }
       }
     },
     "error": {
-      "too_many_glance": "Pick at most 5 glance entities."
+      "too_many_glance": "Pick at most 5 glance entities.",
+      "invalid_color": "Enter a colour as 6 hex digits, like #ff8800."
+    }
+  },
+  "selector": {
+    "theme": {
+      "options": {
+        "classic": "Classic (black, original)",
+        "midnight": "Midnight (deep blue)",
+        "warm": "Warm (dark brown)",
+        "light": "Light",
+        "high_contrast": "High contrast"
+      }
+    },
+    "accent": {
+      "options": {
+        "theme": "Theme's own",
+        "nest_orange": "Nest orange",
+        "blue": "Blue",
+        "green": "Green",
+        "purple": "Purple",
+        "teal": "Teal",
+        "red": "Red",
+        "custom": "Custom..."
+      }
     }
   }
 }

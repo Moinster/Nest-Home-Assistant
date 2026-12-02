@@ -11,6 +11,8 @@
 /* Redraw the backdrop into `layer` (a full-screen object behind the home text).
  * w == NULL or !w->known: plain black, nothing drawn. */
 void ui_weather_draw(lv_obj_t *layer, const ui_weather *w);
+/* Theme background (0xRRGGBB) the sky fades into; light = a light theme (paler sky). */
+void ui_weather_set_theme(uint32_t bg, int light);
 /* Small, brighter icon for lists (forecast). (cx, cy) = centre, size = width in px.
  * Uses only discs/rects/labels, so any number can be drawn. */
 void ui_weather_icon(lv_obj_t *parent, int cx, int cy, int size, const char *cond, int night);

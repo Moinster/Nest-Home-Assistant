@@ -65,7 +65,8 @@ async def test_announce_publishes_everything(hass: HomeAssistant, mqtt_mock) -> 
         {"id": "light.kitchen_table", "name": "Table", "room": "Kitchen"},
         {"id": "light.kitchen_plug", "name": "Plug", "room": "Kitchen"},
     ]
-    assert pub[f"{BASE}/layout"] == {"version": 1, "theme": None, "screens": [
+    assert pub[f"{BASE}/theme"]["name"] == "Classic" and pub[f"{BASE}/theme"]["accent"] == "#ffb030"
+    assert pub[f"{BASE}/layout"] == {"version": 1, "theme": "classic", "screens": [
         {"type": "room", "name": "Kitchen"}, {"type": "entity", "entity_id": "switch.fan"},
         {"type": "forecast"}, {"type": "page", "id": "glance"}]}
     assert pub[f"{BASE}/state/light.kitchen_table"] == {"state": "on", "level": 100, "dim": True}

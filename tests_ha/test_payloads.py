@@ -1,4 +1,4 @@
-"""Payload builders: same JSON as the blueprint sent (docs/ui.md)."""
+"""Payload builders: the JSON the Nest expects (docs/ui.md)."""
 
 from datetime import datetime, timedelta, timezone
 
@@ -117,3 +117,17 @@ def test_commands_allow_list():
     assert c({"entity_id": "switch.f", "action": "set_level", "level": 5}, ok) is None
     assert c(["light.k"], ok) is None
     assert c({"action": "toggle"}, ok) is None
+
+
+def test_theme_payload():
+    classic = P.theme_payload(None, None)
+    assert classic == {"version": 1, "name": "Classic", "bg": "#000000", "surface": "#2a2f38", "text": "#f2f2f2",
+                       "dim": "#8a8a8a", "faint": "#2a2a2a", "accent": "#ffb030", "light": False}
+    assert P.theme_payload("midnight", "theme")["accent"] == "#5aa9ff"
+    assert P.theme_payload("midnight", "teal")["accent"] == "#2ec4b6"
+    assert P.theme_payload("warm", "custom", "#00AA88")["accent"] == "#00aa88"
+    assert P.theme_payload("warm", "custom", "bad")["accent"] == "#ff8c42"         # falls back to the theme's
+    light = P.theme_payload("light", "blue")
+    assert light["light"] is True and light["accent"] == "#2c70b2"                  # darkened for the pale bg
+    assert P.theme_payload("nope", None)["name"] == "Classic"
+    assert P.valid_hex("ABCDEF") == "#abcdef" and P.valid_hex("#12345") is None and P.valid_hex(None) is None

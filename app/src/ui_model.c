@@ -6,10 +6,75 @@
 #include <stdio.h>
 #include <string.h>
 
+void ui_theme_default(ui_theme *t)
+{
+    memset(t, 0, sizeof *t);
+    snprintf(t->name, sizeof t->name, "Classic");
+    t->bg = 0x000000;
+    t->surface = 0x2a2f38;
+    t->text = 0xf2f2f2;
+    t->dim = 0x8a8a8a;
+    t->faint = 0x2a2a2a;
+    t->accent = 0xffb030;
+    t->light = 0;
+}
+
 void ui_model_init(ui_model *m)
 {
     memset(m, 0, sizeof *m);
     m->wx.temp = m->wx.high = m->wx.low = NAN;
+    ui_theme_default(&m->theme);
+}
+
+/* "#rrggbb" or "rrggbb" -> 0xRRGGBB. Returns 0 on success. */
+static int parse_hex_color(const char *s, unsigned *out)
+{
+    unsigned v = 0;
+    int i;
+    if (*s == '#') s++;
+    for (i = 0; i < 6; i++) {
+        char c = s[i];
+        unsigned d;
+        if (c >= '0' && c <= '9') d = (unsigned)(c - '0');
+        else if (c >= 'a' && c <= 'f') d = (unsigned)(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') d = (unsigned)(c - 'A' + 10);
+        else return -1;
+        v = v * 16 + d;
+    }
+    if (s[6]) return -1;
+    *out = v;
+    return 0;
+}
+
+int ui_model_set_theme(ui_model *m, const char *json, size_t len)
+{
+    static const char *const keys[] = { "bg", "surface", "text", "dim", "faint", "accent" };
+    ui_theme t;
+    unsigned *slots[6];
+    const char *v;
+    size_t vl, k = 0;
+    int i;
+    ui_theme_default(&t);
+    while (k < len && (json[k] == ' ' || json[k] == '\n' || json[k] == '\r' || json[k] == '\t')) k++;
+    if (k < len) {
+        if (json[k] != '{') return -1;
+        slots[0] = &t.bg; slots[1] = &t.surface; slots[2] = &t.text;
+        slots[3] = &t.dim; slots[4] = &t.faint; slots[5] = &t.accent;
+        for (i = 0; i < 6; i++) {
+            char buf[16];
+            unsigned c;
+            if (json_get_str(json, len, keys[i], buf, sizeof buf) == 0 && parse_hex_color(buf, &c) == 0)
+                *slots[i] = c;
+        }
+        if (json_get_str(json, len, "name", t.name, sizeof t.name) != 0) snprintf(t.name, sizeof t.name, "Custom");
+        t.light = json_find(json, len, "light", &v, &vl) == 'b' && vl == 4 && !memcmp(v, "true", 4);
+    }
+    if (memcmp(&t, &m->theme, sizeof t)) {
+        m->theme = t;
+        m->theme_version++;
+        m->version++;
+    }
+    return 0;
 }
 
 int ui_model_set_weather(ui_model *m, const char *json, size_t len)
