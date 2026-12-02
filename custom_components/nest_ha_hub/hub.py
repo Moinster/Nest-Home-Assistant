@@ -1,0 +1,283 @@
+"""Runtime for one Nest: publishes its screen topics and carries out the ring's commands.
+
+This is the Python version of ha/blueprints/nest_ha_screen.yaml. Topics (base =
+nest_ha/<node id>/ui) are described in docs/ui.md:
+  entities, state/<entity_id>, weather, forecast, pages, layout  (HA -> Nest, retained)
+  cmd                                                             (Nest -> HA)
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from datetime import timedelta
+from typing import Any
+
+from homeassistant.components import mqtt
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+from homeassistant.core import CoreState, Event, HomeAssistant, callback
+from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import (
+    async_track_state_change_event,
+    async_track_time_interval,
+)
+from homeassistant.helpers.template import Template
+from homeassistant.util import dt as dt_util
+
+from . import payloads as P
+from .const import (
+    CALENDAR_DAYS,
+    CONF_CALENDARS,
+    CONF_ENTITIES,
+    CONF_GLANCE,
+    CONF_ORDER,
+    CONF_ROOMS,
+    CONF_WEATHER,
+    GLANCE_MAX,
+    PAGES_INTERVAL_MIN,
+    TOPIC_PREFIX,
+    WEATHER_INTERVAL_MIN,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+# Same value text the blueprint shows: rounded numbers (display precision), translated states.
+_GLANCE_VALUE = "{{ states(e, rounded=True) if is_number(states(e)) else state_translated(e) }}"
+
+
+class NestHub:
+    """One Nest screen, configured by a config entry's options."""
+
+    def __init__(self, hass: HomeAssistant, node_id: str, options: dict[str, Any]) -> None:
+        self.hass = hass
+        self.node_id = node_id
+        self.base = f"{TOPIC_PREFIX}/{node_id}/ui"
+        self.entities: list[str] = list(options.get(CONF_ENTITIES, []))
+        self.rooms: list[str] = list(options.get(CONF_ROOMS, []))
+        self.weather: str | None = options.get(CONF_WEATHER) or None
+        self.calendars: list[str] = list(options.get(CONF_CALENDARS, []))
+        self.glance: list[str] = list(options.get(CONF_GLANCE, []))[:GLANCE_MAX]
+        self.saved_order: list[str] = list(options.get(CONF_ORDER, []))
+        self.room_items: list[dict[str, str]] = []
+        self._unsubs: list[Any] = []
+        self._state_unsub: Any = None
+        self._lock = asyncio.Lock()   # commands in order, like the blueprint's queued mode
+
+    # ---- lifecycle ----
+
+    async def async_start(self) -> None:
+        self._unsubs.append(await mqtt.async_subscribe(
+            self.hass, f"{TOPIC_PREFIX}/{self.node_id}/status", self._on_status))
+        self._unsubs.append(await mqtt.async_subscribe(self.hass, f"{self.base}/cmd", self._on_cmd))
+        if self.weather:
+            self._unsubs.append(async_track_state_change_event(
+                self.hass, [self.weather, "sun.sun"], self._on_weather_change))
+        self._unsubs.append(async_track_time_interval(
+            self.hass, self._on_weather_timer, timedelta(minutes=WEATHER_INTERVAL_MIN)))
+        self._unsubs.append(async_track_time_interval(
+            self.hass, self._on_pages_timer, timedelta(minutes=PAGES_INTERVAL_MIN)))
+        if self.hass.state is CoreState.running:
+            self.hass.async_create_task(self.async_announce())
+        else:
+            self._unsubs.append(self.hass.bus.async_listen_once(
+                EVENT_HOMEASSISTANT_STARTED, self._on_started))
+
+    async def async_stop(self) -> None:
+        for unsub in self._unsubs:
+            unsub()
+        self._unsubs.clear()
+        if self._state_unsub:
+            self._state_unsub()
+            self._state_unsub = None
+
+    # ---- what the Nest may show / control ----
+
+    def _compute_rooms(self) -> None:
+        """Every light in the picked areas (directly or through its device), without light
+        groups, without picked entities and without repeats; names lose the room prefix."""
+        areas = ar.async_get(self.hass)
+        ents = er.async_get(self.hass)
+        devs = dr.async_get(self.hass)
+        seen: set[str] = set(self.entities)
+        items: list[dict[str, str]] = []
+        for area_id in self.rooms:
+            area = areas.async_get_area(area_id)
+            if area is None:
+                continue
+            ids = [e.entity_id for e in er.async_entries_for_area(ents, area_id)]
+            for dev in dr.async_entries_for_area(devs, area_id):
+                ids.extend(e.entity_id for e in er.async_entries_for_device(ents, dev.id)
+                           if e.area_id is None)
+            for eid in ids:
+                if not eid.startswith("light.") or eid in seen:
+                    continue
+                st = self.hass.states.get(eid)
+                if st is not None and st.attributes.get("entity_id") is not None:
+                    continue                                       # a light group
+                seen.add(eid)
+                fn = (st.attributes.get("friendly_name") if st else None) or eid
+                items.append({"id": eid, "name": P.room_light_name(fn, area.name), "room": area.name})
+        self.room_items = items
+
+    @property
+    def allowed(self) -> list[str]:
+        return self.entities + [r["id"] for r in self.room_items]
+
+    def _room_names(self) -> dict[str, str]:
+        areas = ar.async_get(self.hass)
+        names = {}
+        for area_id in self.rooms:
+            area = areas.async_get_area(area_id)
+            # Only rooms that have lights get a screen (the Nest skips empty ones anyway).
+            if area and any(r["room"] == area.name for r in self.room_items):
+                names[area_id] = area.name
+        return names
+
+    def order(self) -> list[str]:
+        return P.resolve_order(self.saved_order, self.entities, self.rooms,
+                               bool(self.calendars), bool(self.glance))
+
+    # ---- publishing ----
+
+    async def _publish(self, topic: str, payload: Any) -> None:
+        await mqtt.async_publish(self.hass, f"{self.base}/{topic}", json.dumps(payload), retain=True)
+
+    async def async_announce(self) -> None:
+        """Everything, as on the Nest's "online": entity list, layout, states, weather, pages."""
+        self._compute_rooms()
+        names = []
+        for eid in self.entities:
+            st = self.hass.states.get(eid)
+            names.append((eid, (st.attributes.get("friendly_name") if st else None) or eid))
+        await self._publish("entities", P.entities_payload(names, self.room_items))
+        await self._publish("layout", P.layout_payload(self.order(), self._room_names()))
+        self._track_states()
+        for eid in self.allowed:
+            await self._publish_state(eid)
+        await self.async_publish_weather()
+        await self.async_publish_pages()
+
+    def _track_states(self) -> None:
+        if self._state_unsub:
+            self._state_unsub()
+        self._state_unsub = async_track_state_change_event(self.hass, self.allowed, self._on_state)
+
+    async def _publish_state(self, eid: str) -> None:
+        st = self.hass.states.get(eid)
+        await self._publish(f"state/{eid}", P.state_payload(eid, st.state if st else None,
+                                                            dict(st.attributes) if st else {}))
+
+    async def _forecasts(self, kind: str) -> list[dict[str, Any]]:
+        try:
+            resp = await self.hass.services.async_call(
+                "weather", "get_forecasts", {"entity_id": self.weather, "type": kind},
+                blocking=True, return_response=True)
+        except Exception as err:  # noqa: BLE001 - a weather entity without that forecast type
+            _LOGGER.debug("No %s forecast from %s: %s", kind, self.weather, err)
+            return []
+        return list(((resp or {}).get(self.weather) or {}).get("forecast") or [])
+
+    async def async_publish_weather(self) -> None:
+        if not self.weather:
+            return
+        st = self.hass.states.get(self.weather)
+        attrs = dict(st.attributes) if st else {}
+        daily = await self._forecasts("daily")
+        hourly = await self._forecasts("hourly")
+        sun = self.hass.states.get("sun.sun")
+        await self._publish("weather", P.weather_payload(
+            st.state if st else None, attrs, daily, bool(sun and sun.state == "below_horizon")))
+        await self._publish("forecast", P.forecast_payload(
+            daily, hourly, attrs.get("temperature_unit"), dt_util.get_default_time_zone()))
+
+    async def _calendar(self) -> list[dict[str, str]]:
+        try:
+            resp = await self.hass.services.async_call(
+                "calendar", "get_events",
+                {"entity_id": self.calendars, "duration": {"days": CALENDAR_DAYS}},
+                blocking=True, return_response=True)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Calendar events unavailable: %s", err)
+            resp = {}
+        events: list[dict[str, Any]] = []
+        for cal in self.calendars:
+            events.extend(((resp or {}).get(cal) or {}).get("events") or [])
+        return P.calendar_items(events, dt_util.now(), dt_util.get_default_time_zone())
+
+    def _glance(self) -> list[dict[str, str]]:
+        devs = dr.async_get(self.hass)
+        ents = er.async_get(self.hass)
+        items = []
+        for eid in self.glance:
+            st = self.hass.states.get(eid)
+            value = Template(_GLANCE_VALUE, self.hass).async_render({"e": eid}, parse_result=False)
+            fn = (st.attributes.get("friendly_name") if st else None) or eid
+            entry = ents.async_get(eid)
+            dev = devs.async_get(entry.device_id) if entry and entry.device_id else None
+            dn = (dev.name_by_user or dev.name) if dev else None
+            unit = st.attributes.get("unit_of_measurement") if st else None
+            items.append(P.glance_item(P.glance_label(fn, dn), str(value), unit))
+        return items
+
+    async def async_publish_pages(self) -> None:
+        cal = await self._calendar() if self.calendars else None
+        glance = self._glance() if self.glance else None
+        await self._publish("pages", P.pages_payload(cal, glance))
+
+    # ---- events (callbacks schedule the async work) ----
+
+    def _run(self, coro: Any) -> None:
+        self.hass.async_create_task(coro, eager_start=False)
+
+    @callback
+    def _on_started(self, _event: Event) -> None:
+        self._run(self.async_announce())
+
+    @callback
+    def _on_status(self, msg: mqtt.ReceiveMessage) -> None:
+        # The Nest app publishes "online" (retained) whenever it (re)connects.
+        if msg.payload == "online":
+            self._run(self.async_announce())
+
+    @callback
+    def _on_state(self, event: Event) -> None:
+        self._run(self._publish_state(event.data["entity_id"]))
+
+    @callback
+    def _on_weather_change(self, event: Event) -> None:
+        if event.data["entity_id"] == "sun.sun":
+            old, new = event.data.get("old_state"), event.data.get("new_state")
+            if old is not None and new is not None and old.state == new.state:
+                return                                  # elevation updates: not day/night
+        self._run(self.async_publish_weather())
+
+    @callback
+    def _on_weather_timer(self, _now: Any) -> None:
+        self._run(self.async_publish_weather())
+
+    @callback
+    def _on_pages_timer(self, _now: Any) -> None:
+        self._run(self.async_publish_pages())
+
+    @callback
+    def _on_cmd(self, msg: mqtt.ReceiveMessage) -> None:
+        try:
+            cmd = json.loads(msg.payload)
+        except (TypeError, ValueError):
+            return
+        call = P.command_to_service(cmd, self.allowed)
+        if call is None:
+            _LOGGER.debug("Ignored command from %s: %s", self.node_id, msg.payload)
+            return
+        self._run(self._call(*call))
+
+    async def _call(self, domain: str, service: str, data: dict[str, Any]) -> None:
+        async with self._lock:
+            await self.hass.services.async_call(domain, service, data, blocking=True)
+
+    @callback
+    def describe(self) -> str:
+        return f"Nest {self.node_id}: {len(self.entities)} entities, {len(self.room_items)} room lights"
