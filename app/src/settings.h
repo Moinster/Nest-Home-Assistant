@@ -7,7 +7,7 @@ typedef struct {
     int brightness;   /* backlight when active, 10..100 % */
     int click;        /* ring click: 0 off, 1 classic (stock Nest), 2 soft, 3 sharp */
     int fahrenheit;   /* 1 = °F, 0 = °C */
-    int ring_step;    /* raw ring counts per step: 22 fast, 36 normal, 52 slow */
+    int ring_step;    /* raw ring counts per step: 36 fast, 52 normal, 72 slow */
     int clock24;      /* 1 = 17:38, 0 = 5:38 PM */
     int dim_s;        /* seconds idle before dimming */
     int off_s;        /* seconds idle before the backlight turns off */

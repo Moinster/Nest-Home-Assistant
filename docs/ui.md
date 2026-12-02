@@ -74,7 +74,7 @@ container's UTC time.)
     4-digit PIN (see below).
   - **Brightness** (turn to set, 10-100 %), **Ring click** off/classic/soft/sharp (classic = the stock Nest click: 2 kHz for ~5.5 ms on the pwm-beeper, measured by tracing the Nest's app),
     **Units** °F/°C, **Clock** 12 h (5:38 PM) / 24 h, **Ring speed** fast/normal/slow
-    (22/36/52 sensor counts per step; default Normal), **Screen off** after 1/2/5/10 min or never.
+    (36/52/72 sensor counts per step; default Normal), **Screen off** after 1/2/5/10 min or never.
   - **About:** app version, IP, Wi-Fi network, uptime.
   - **Restart:** click twice within 4 s to reboot the Nest.
   - Saved to `/media/data/nest-ha.conf` (survives reboots; `--config` to change).
