@@ -2,15 +2,16 @@
 # nest-ha at boot, in place of the Nest's own app (nlclient).
 #
 # Installed in /media/data/nest-ha/ by scripts/install.sh, which also adds one line to
-# /etc/init.d/rcS, just before monit starts:
+# /etc/init.d/rcS, just before the Nest app's start step (${INITDIR}/nestlabs start):
 #     [ -f /media/data/nest-ha/nest-ha-boot ] && sh /media/data/nest-ha/nest-ha-boot hook # nest-ha
 # /media/data is mounted noexec: this script is run with sh, and the app is copied to
 # /media/scratch/nest-ha/ (exec allowed) at each nest-ha boot and run from there.
 #
-#   hook      (rcS, before monit) decide this boot: nest-ha or the stock nlclient.
-#             For nest-ha, bind-mount our monit rule over /etc/monit.d/nlclient.monitrc,
-#             so monit starts nest-ha and nlclient never runs. Nothing on / is changed;
-#             the bind mount is gone at the next boot.
+#   hook      (rcS, before nestlabs start) decide this boot: nest-ha or the stock nlclient.
+#             For nest-ha, bind-mount our monit rule over /etc/monit.d/nlclient.monitrc
+#             and a stand-in over /etc/init.d/nestlabs (whose "start" would otherwise run
+#             nlclient's start script before monit is up), so monit starts nest-ha and
+#             nlclient never runs. Nothing on / is changed; the mounts are gone next boot.
 #   start     (monit) start nest-ha in the background
 #   stop      (monit) stop it
 #   fallback  (monit, nest-ha keeps dying) boot the stock app once, then reboot
@@ -26,6 +27,7 @@
 # The hardware watchdog is fed by watchdogd, which runs on every boot.
 
 NH=${NH_DIR:-/media/data/nest-ha}
+NESTLABS=${NH_NESTLABS:-/etc/init.d/nestlabs}
 RUN=${NH_RUN_DIR:-/media/scratch/nest-ha}
 MONIT_RULE=${NH_MONIT_RULE:-/etc/monit.d/nlclient.monitrc}
 MOUNT=${NH_MOUNT:-mount}
@@ -43,6 +45,7 @@ stock() { log "stock Nest app this boot: $*"; exit 0; }
 hook() {
     [ -f "$NH/nest-ha" ] || stock "no $NH/nest-ha"
     [ -f "$NH/nest-ha.monitrc" ] || stock "no monit rule"
+    [ -f "$NH/nestlabs-stub" ] || stock "no nestlabs stand-in"
     [ -e "$NH/boot-stock" ] && stock "boot-stock is set ($(cat "$NH/boot-stock" 2>/dev/null))"
     if [ -e "$NH/stock-once" ]; then
         rm -f "$NH/stock-once"
@@ -52,6 +55,7 @@ hook() {
     mkdir -p "$RUN" && cp "$NH/nest-ha" "$RUN/nest-ha.new" && chmod 755 "$RUN/nest-ha.new" &&
         mv -f "$RUN/nest-ha.new" "$RUN/nest-ha" || stock "can't copy the app to $RUN"
     [ "$(md5sum < "$NH/nest-ha")" = "$(md5sum < "$RUN/nest-ha")" ] || stock "copy in $RUN is corrupt"
+    cp "$NH/nestlabs-stub" "$RUN/nestlabs" && chmod 755 "$RUN/nestlabs" || stock "can't copy the nestlabs stand-in"
     if "$RUN/nest-ha" --boot-check-click >/dev/null 2>&1; then
         stock "the ring was held during boot"
     fi
@@ -65,7 +69,11 @@ hook() {
     fi
     echo "$tries" > "$NH/boot-tries"
     if ! $MOUNT -o bind "$NH/nest-ha.monitrc" "$MONIT_RULE"; then
-        stock "bind mount failed"
+        stock "bind mount of the monit rule failed"
+    fi
+    if ! $MOUNT -o bind "$RUN/nestlabs" "$NESTLABS"; then
+        umount "$MONIT_RULE" 2>/dev/null
+        stock "bind mount of the nestlabs stand-in failed"
     fi
     log "nest-ha this boot (try $tries)"
 }

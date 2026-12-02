@@ -13,6 +13,8 @@ fi
 NH=/media/data/nest-ha
 MARK='# nest-ha'
 # /media/data is noexec: run the script through sh (a direct exec fails, and boot stays stock).
+# It goes right before the Nest app's start step, so the hook runs before nlclient could start.
+HOOK_BEFORE='${INITDIR}/nestlabs start'
 HOOK_LINE="[ -f $NH/nest-ha-boot ] && sh $NH/nest-ha-boot hook $MARK"
 
 say() { printf '%s\n' "$*"; }
