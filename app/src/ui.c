@@ -61,6 +61,8 @@ static struct {
 static void show(ui_mode m);
 static void push_cmd(const char *json);
 static void send_level(void);
+static void scroll_label(lv_obj_t *l);
+static void set_text_keep(lv_obj_t *l, const char *txt);
 
 /* The ring steps through "slots": forecast, info pages, then the HA entities.
  * Slots without data are skipped. */
@@ -205,7 +207,7 @@ static void build(void)
     U.e_arc = ring_arc(U.ent, 296, 14);
     U.e_icon = label(U.ent, &lv_font_montserrat_28, C_DIM, -70);
     U.e_name = label(U.ent, &lv_font_montserrat_28, C_TEXT, -22);
-    lv_label_set_long_mode(U.e_name, LV_LABEL_LONG_DOT);
+    scroll_label(U.e_name);
     lv_obj_set_width(U.e_name, 220);
     U.e_state = label(U.ent, &lv_font_montserrat_20, C_DIM, 18);
     U.e_level = label(U.ent, &lv_font_montserrat_48, C_TEXT, 22);
@@ -355,7 +357,7 @@ static void draw_entity(void)
 
     lv_label_set_text(U.e_icon, icon_for(e->type));
     lv_obj_set_style_text_color(U.e_icon, e->on || e->type == ENT_SCENE ? col : C_DIM, 0);
-    lv_label_set_text(U.e_name, e->name);
+    set_text_keep(U.e_name, e->name);
 
     lv_obj_set_style_arc_color(U.e_arc, (adjust ? level > 0 : e->on) ? col : C_DIM, LV_PART_INDICATOR);
     lv_obj_set_style_arc_width(U.e_arc, adjust ? 22 : 10, LV_PART_INDICATOR);
@@ -394,6 +396,30 @@ static lv_obj_t *at(lv_obj_t *parent, const lv_font_t *f, lv_color_t col, int x,
     lv_label_set_text(l, txt);
     lv_obj_align(l, LV_ALIGN_CENTER, x, y);
     return l;
+}
+
+/* Text too long for its box scrolls sideways (marquee) instead of ending in "...":
+ * it waits ~1.5 s at the start of every loop so the beginning is readable.
+ * Text that fits does not move. */
+static void scroll_label(lv_obj_t *l)
+{
+    static lv_anim_t tmpl;
+    static int ready;
+    if (!ready) {
+        lv_anim_init(&tmpl);
+        lv_anim_set_delay(&tmpl, 1500);
+        lv_anim_set_repeat_delay(&tmpl, 1500);
+        ready = 1;
+    }
+    lv_label_set_long_mode(l, LV_LABEL_LONG_SCROLL_CIRCULAR);
+    lv_obj_set_style_anim(l, &tmpl, 0);
+    lv_obj_set_style_anim_speed(l, 35, 0);   /* px/s */
+}
+
+/* Set text only when it changed, so a scrolling label does not restart on every redraw. */
+static void set_text_keep(lv_obj_t *l, const char *txt)
+{
+    if (strcmp(lv_label_get_text(l), txt)) lv_label_set_text(l, txt);
 }
 
 static void pos_label(lv_obj_t *parent)
@@ -463,8 +489,8 @@ static void draw_page(int idx)
                          glance ? C_DIM : C_TEXT, 0, glance ? y - 8 : y, it->label);
         lv_obj_t *b = at(U.pgv, glance ? &lv_font_montserrat_20 : &lv_font_montserrat_14,
                          glance ? C_TEXT : C_DIM, 0, glance ? y + 12 : y + 20, it->value);
-        lv_label_set_long_mode(a, LV_LABEL_LONG_DOT);
-        lv_label_set_long_mode(b, LV_LABEL_LONG_DOT);
+        scroll_label(a);
+        scroll_label(b);
         lv_obj_set_size(a, 230, lv_font_get_line_height(lv_obj_get_style_text_font(a, 0)));
         lv_obj_set_size(b, 230, lv_font_get_line_height(lv_obj_get_style_text_font(b, 0)));
         lv_obj_align(a, LV_ALIGN_CENTER, 0, glance ? y - 8 : y);
@@ -857,7 +883,7 @@ static void draw_room_list(void)
             val = st;
         }
         l = at(U.roomv, &lv_font_montserrat_20, sel ? C_TEXT : C_DIM, 0, y, name);
-        lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+        if (sel) scroll_label(l); else lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
         lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_LEFT, 0);
         lv_obj_set_size(l, 175, lv_font_get_line_height(&lv_font_montserrat_20));
         lv_obj_align(l, LV_ALIGN_CENTER, -32, y);

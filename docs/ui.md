@@ -96,6 +96,8 @@ container's UTC time.)
     clockwise = on, counter-clockwise = off.
   - **Long-press:** on/off (play/pause for a speaker).
   - **Click** (or 10 s idle): close the dial, back to browsing or the room list.
+- **Long text** (names, calendar events, glance values, the selected room row) scrolls
+  sideways instead of being cut off, pausing ~1.5 s at the start of each loop.
 - **Idle:** after 30 s with no input the screen returns home and dims to 20 %. After 2 min
   the backlight turns off. Motion (the backplate's far PIR, someone walking up) or a hand near the screen (near-PIR) or the ring wakes it. A
   ring turn or click while the screen is off only wakes it, so nothing is toggled blind.
