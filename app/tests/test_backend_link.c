@@ -137,6 +137,19 @@ int main(int argc, char **argv)
           "sensors %.2f C %.1f %%", s.temperature_c, s.humidity_pct);
     CHECK(s.occupancy == 1, "occupancy from PIR/near-PIR (%d)", s.occupancy);
 
+    /* Far-field PIR motion (someone walking up, out of near-PIR range) wakes the screen. */
+    pump(1600);
+    CHECK(!backend_nest.user_near(&backend_nest), "nobody near after 1.5 s of quiet");
+    {
+        static const uint8_t none[4] = { 0, 0, 0, 0 }, motion[4] = { 0x80, 0x01, 0, 0 };
+        bp_tx(0x0005, none, 4);
+        pump(20);
+        CHECK(!backend_nest.user_near(&backend_nest), "PIR (0,0) is not motion");
+        bp_tx(0x0005, motion, 4);
+        pump(20);
+        CHECK(backend_nest.user_near(&backend_nest), "PIR motion wakes the screen");
+    }
+
     /* Safety: nothing forbidden was ever written. */
     CHECK(tx_forbidden == 0 && tx_count[0x82] == 0, "forbidden frames written: %u", tx_forbidden);
     CHECK(tx_parser.crc_errors == 0, "driver frames all valid (%lu crc errors)", tx_parser.crc_errors);

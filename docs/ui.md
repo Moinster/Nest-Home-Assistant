@@ -97,7 +97,7 @@ container's UTC time.)
   - **Long-press:** on/off (play/pause for a speaker).
   - **Click** (or 10 s idle): close the dial, back to browsing or the room list.
 - **Idle:** after 30 s with no input the screen returns home and dims to 20 %. After 2 min
-  the backlight turns off. Proximity (the backplate's near-PIR) or the ring wakes it. A
+  the backlight turns off. Motion (the backplate's far PIR, someone walking up) or a hand near the screen (near-PIR) or the ring wakes it. A
   ring turn or click while the screen is off only wakes it, so nothing is toggled blind.
 - The ring and click are still published to HA as the `Ring` event entity, so HA
   automations can use them too.

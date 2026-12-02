@@ -59,6 +59,7 @@ typedef struct {
     int bp_fd;
     bp_link_state bp_link;
     long bp_reset_ms, bp_last_rx_ms, bp_last_poll_ms, last_motion_ms, last_near_ms;
+    unsigned n_near, n_pir, n_pir_on, near_min, near_max;   /* since the last status log */
     unsigned bp_resets, logged_status_seq;
     bp_parser parser;
     bp_state st;
@@ -188,9 +189,17 @@ static void bp_on_frame(nest_priv *p, const bp_frame *f)
         bp_send(p, BP_CMD_END_BUF_ACK, NULL, 0);
         break;
     case BP_MSG_PIR:
-        p->last_motion_ms = now;
+        /* Far-field PIR: someone moving in the room / walking up. nlclient logs these as
+         * "pir msg true (0x0180 0x0000)"; a zero pair is taken as "no motion". It wakes
+         * the screen like the stock Nest does when you approach it. */
+        p->n_pir++;
+        LOGD("backplate: pir %04x %04x", p->st.pir_a, p->st.pir_b);
+        if (p->st.pir_a || p->st.pir_b) { p->n_pir_on++; p->last_motion_ms = p->last_near_ms = now; }
         break;
     case BP_MSG_NEAR_PIR:
+        if (!p->n_near || p->st.near_pir < p->near_min) p->near_min = p->st.near_pir;
+        if (p->st.near_pir > p->near_max) p->near_max = p->st.near_pir;
+        p->n_near++;
         if (p->st.near_pir >= NEAR_PIR_THRESHOLD) p->last_motion_ms = p->last_near_ms = now;
         break;
     case BP_MSG_TEXT:
@@ -347,8 +356,10 @@ static int nest_poll(backend *b, sensor_state *out)
 
     if (p->st.status_seq && p->st.status_seq != p->logged_status_seq) {
         p->logged_status_seq = p->st.status_seq;
-        LOGD("backplate: vi %.2fV vb %.3fV wires %02x | als %u/%u near %u",
-             p->st.st_vi_v, p->st.st_vb_v, p->st.st_wires, p->st.als_ir, p->st.als_vis, p->st.near_pir);
+        LOGD("backplate: vi %.2fV vb %.3fV wires %02x | als %u/%u | near %u (%u msgs, %u..%u) pir %u msgs, %u motion | sensor pir %u",
+             p->st.st_vi_v, p->st.st_vb_v, p->st.st_wires, p->st.als_ir, p->st.als_vis, p->st.near_pir,
+             p->n_near, p->near_min, p->near_max, p->n_pir, p->n_pir_on, p->st.s_pir);
+        p->n_near = p->n_pir = p->n_pir_on = p->near_min = p->near_max = 0;
     }
     return 0;
 }
@@ -413,4 +424,4 @@ static int nest_user_near(backend *b)
     return p && p->last_near_ms && now_ms() - p->last_near_ms < 1500;
 }
 
-backend backend_nest = { "nest", nest_open, nest_poll, nest_next_event, nest_close, NULL, nest_user_near };
+backend backend_nest = { "nest", nest_open, nest_poll, nest_next_event, nest_close, nest_user_near, NULL };
