@@ -140,3 +140,56 @@ def test_move_screen():
     assert P.move_screen(order, "forecast", 99) == ["page:calendar", "light.a", "room:k", "forecast"]
     assert P.move_screen(order, "forecast", 0) == order
     assert P.move_screen(order, "light.gone", 1) == order
+
+
+NEST = {"hvac_modes": ["off", "heat", "cool", "heat_cool"], "min_temp": 50, "max_temp": 90,
+        "current_temperature": 70, "temperature": None, "target_temp_low": 68, "target_temp_high": 75,
+        "current_humidity": 45, "hvac_action": "cooling", "fan_modes": ["on", "off"], "fan_mode": "off",
+        "preset_modes": ["none", "eco"], "preset_mode": "none", "supported_features": 411}
+BOILER = {"hvac_modes": ["heat", "off"], "min_temp": 7, "max_temp": 30, "target_temp_step": 0.5,
+          "current_temperature": 19.5, "temperature": 21, "supported_features": 1 | 128 | 256}
+HEAT_PUMP = {"hvac_modes": ["off", "auto", "cool", "dry", "fan_only"], "min_temp": 16, "max_temp": 30,
+             "current_temperature": 23.5, "temperature": None, "hvac_action": "fan",
+             "fan_modes": ["auto", "low", "medium", "high", "top", "turbo", "quiet"], "fan_mode": "low",
+             "preset_modes": ["boost", "sleep"], "preset_mode": None, "supported_features": 1 | 8 | 16}
+
+
+def test_climate_payloads():
+    nest = P.state_payload("climate.nest", "heat_cool", NEST, "°F")
+    assert nest["state"] == "heat_cool" and nest["level"] is None
+    c = nest["climate"]
+    assert c["unit"] == "F" and c["low"] == 68 and c["high"] == 75 and c["target"] is None
+    assert c["modes"] == ["off", "heat", "cool", "heat_cool"] and c["presets"] == ["none", "eco"]
+    assert c["fans"] == ["on", "off"] and c["action"] == "cooling" and c["hum"] == 45
+
+    boiler = P.state_payload("climate.boiler", "heat", BOILER, "°C")["climate"]
+    assert boiler["unit"] == "C" and boiler["target"] == 21 and boiler["step"] == 0.5
+    assert boiler["low"] is None and boiler["presets"] == [] and boiler["fans"] == [] and boiler["action"] is None
+
+    pump = P.state_payload("climate.pump", "fan_only", HEAT_PUMP, "°C")["climate"]
+    assert pump["target"] is None and pump["low"] is None                     # no range feature
+    assert pump["fans"] == ["auto", "low", "medium", "high", "top", "turbo"]  # capped at 6
+    assert pump["presets"] == ["boost", "sleep"] and pump["preset"] is None
+
+
+def test_climate_commands():
+    ok = ["climate.nest", "climate.boiler", "climate.pump"]
+    c = P.command_to_service
+    assert c({"entity_id": "climate.boiler", "action": "set_temperature", "temperature": 21.5}, ok, BOILER) == (
+        "climate", "set_temperature", {"entity_id": "climate.boiler", "temperature": 21.5})
+    assert c({"entity_id": "climate.boiler", "action": "set_temperature", "temperature": 99}, ok, BOILER)[2][
+        "temperature"] == 30                                                    # clamped to max
+    assert c({"entity_id": "climate.nest", "action": "set_temperature", "low": 67, "high": 77}, ok, NEST) == (
+        "climate", "set_temperature", {"entity_id": "climate.nest", "target_temp_low": 67.0, "target_temp_high": 77.0})
+    assert c({"entity_id": "climate.nest", "action": "set_temperature", "low": 77, "high": 67}, ok, NEST) is None
+    assert c({"entity_id": "climate.nest", "action": "set_hvac_mode", "mode": "cool"}, ok, NEST) == (
+        "climate", "set_hvac_mode", {"entity_id": "climate.nest", "hvac_mode": "cool"})
+    assert c({"entity_id": "climate.nest", "action": "set_hvac_mode", "mode": "dry"}, ok, NEST) is None  # not offered
+    preset = c({"entity_id": "climate.nest", "action": "set_preset_mode", "preset": "eco"}, ok, NEST)
+    assert preset[1] == "set_preset_mode"
+    fan = c({"entity_id": "climate.pump", "action": "set_fan_mode", "fan": "turbo"}, ok, HEAT_PUMP)
+    assert fan[2]["fan_mode"] == "turbo"
+    assert c({"entity_id": "climate.pump", "action": "set_fan_mode", "fan": "jet"}, ok, HEAT_PUMP) is None
+    assert c({"entity_id": "climate.pump", "action": "set_temperature", "temperature": "nan"}, ok, HEAT_PUMP) is None
+    assert c({"entity_id": "climate.other", "action": "set_hvac_mode", "mode": "off"}, ok, NEST) is None  # not picked
+    assert c({"entity_id": "climate.nest", "action": "set_level", "level": 5}, ok, NEST) is None

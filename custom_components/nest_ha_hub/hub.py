@@ -176,7 +176,8 @@ class NestHub:
     async def _publish_state(self, eid: str) -> None:
         st = self.hass.states.get(eid)
         await self._publish(f"state/{eid}", P.state_payload(eid, st.state if st else None,
-                                                            dict(st.attributes) if st else {}))
+                                                            dict(st.attributes) if st else {},
+                                                            self.hass.config.units.temperature_unit))
 
     async def _forecasts(self, kind: str) -> list[dict[str, Any]]:
         try:
@@ -276,7 +277,9 @@ class NestHub:
             cmd = json.loads(msg.payload)
         except (TypeError, ValueError):
             return
-        call = P.command_to_service(cmd, self.allowed)
+        eid = cmd.get("entity_id") if isinstance(cmd, dict) else None
+        st = self.hass.states.get(eid) if isinstance(eid, str) else None
+        call = P.command_to_service(cmd, self.allowed, dict(st.attributes) if st else None)
         if call is None:
             _LOGGER.debug("Ignored command from %s: %s", self.node_id, msg.payload)
             return

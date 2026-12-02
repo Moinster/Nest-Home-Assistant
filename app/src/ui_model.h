@@ -6,8 +6,11 @@
  *                               optional "type" (default from the id's domain) and "room"
  *                               (entities with the same room share one Room screen)
  *   <base>/ui/state/<entity_id> HA -> Nest: {"state":"on","level":60,"dim":true}
- *                               level 0..100 and dim (light can dim) optional
- *   <base>/ui/weather           HA -> Nest, retained: {"condition":"rainy","temperature":43,
+ *                               level 0..100 and dim (light can dim) optional; climate entities
+ *                               add "climate":{"cur","target","low","high","min","max","step",
+ *                               "unit":"F"|"C","action","hum","modes":[...],"preset","presets":[...],
+ *                               "fan","fans":[...]} (state = the HVAC mode)
+ *   <base>/ui/weather          HA -> Nest, retained: {"condition":"rainy","temperature":43,
  *                               "unit":"F","high":50,"low":38,"night":false}  (HA condition names)
  *   <base>/ui/forecast          HA -> Nest, retained: {"unit":"F",
  *                               "days":[{"day":"Tue","cond":"rainy","hi":47,"lo":36,"rain":60}, ...],
@@ -39,8 +42,32 @@ typedef enum {
     ENT_SWITCH,     /* toggle (switch, fan, input_boolean) */
     ENT_MEDIA,      /* toggle (play/pause) + volume */
     ENT_SCENE,      /* activate (scene, script) */
-    ENT_OTHER       /* display only */
+    ENT_OTHER,      /* display only */
+    ENT_CLIMATE     /* thermostat: setpoint(s), HVAC mode, presets, fan modes */
 } ent_type;
+
+/* HVAC modes (HA's names), as bits of ui_climate.modes, in display order. */
+enum { CLM_OFF = 0, CLM_HEAT, CLM_COOL, CLM_HEAT_COOL, CLM_AUTO, CLM_DRY, CLM_FAN, CLM_COUNT };
+extern const char *const UI_CLM_NAMES[CLM_COUNT];   /* "off", "heat", ... "fan_only" */
+extern const char *const UI_CLM_LABELS[CLM_COUNT];  /* "Off", "Heat", ... "Fan" */
+
+#define UI_CL_NAMES 6
+/* A climate entity's state ("climate" in its state message). Numbers are NaN when HA
+ * doesn't have them (e.g. no target in fan_only, low/high only in a range mode). The
+ * HVAC mode itself is the entity's state. */
+typedef struct {
+    int known;
+    double cur, target, low, high, min, max, step, hum;
+    int fahrenheit;
+    char action[16];                     /* heating, cooling, drying, fan, idle, off, "" */
+    unsigned modes;                      /* 1 << CLM_* */
+    char preset[16];                     /* current preset, "" if none */
+    char presets[UI_CL_NAMES][16];
+    int n_presets;
+    char fan[16];                        /* current fan mode, "" if none */
+    char fans[UI_CL_NAMES][16];
+    int n_fans;
+} ui_climate;
 
 typedef struct {
     char id[64];
@@ -53,6 +80,7 @@ typedef struct {
     int last_level; /* last level > 0 seen (to restore when turning back on), 0 if none */
     int dimmable;   /* lights: 0 for on/off-only ("dim":false from HA) */
     char state[16]; /* raw HA state, e.g. "on", "playing", "unavailable" */
+    ui_climate cl;  /* climate entities only */
 } ui_entity;
 
 /* Outdoor weather for the home screen. temp/high/low are NaN when missing. */
@@ -153,5 +181,13 @@ int ui_cmd_set_level(const ui_entity *e, int level, char *out, size_t cap);
 /* turn_on / turn_off (used by a room's "All lights"). */
 int ui_cmd_set_on(const ui_entity *e, int on, char *out, size_t cap);
 const char *ui_entity_state_text(const ui_entity *e, char *buf, size_t cap);
+
+/* Climate commands: one setpoint, a low/high range, or a mode / preset / fan mode name. */
+int ui_cmd_climate_temp(const ui_entity *e, double t, char *out, size_t cap);
+int ui_cmd_climate_range(const ui_entity *e, double low, double high, char *out, size_t cap);
+int ui_cmd_climate_named(const ui_entity *e, const char *action, const char *key, const char *value,
+                         char *out, size_t cap);   /* set_hvac_mode/mode, set_preset_mode/preset, set_fan_mode/fan */
+/* Index of an HVAC mode name in UI_CLM_NAMES, or -1. */
+int ui_clm_index(const char *mode);
 
 #endif

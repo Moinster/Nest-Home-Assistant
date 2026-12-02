@@ -358,6 +358,33 @@ static int screenshots(const char *dir)
             ui_force(UI_HOME, 0); ui_service();
         }
     }
+    {
+        /* Thermostats (climate entities), after forecast, calendar and glance. */
+        static const char cl[] =
+            "[{\"id\":\"climate.hallway\",\"name\":\"Hallway\"},{\"id\":\"climate.upstairs\",\"name\":\"Upstairs\"},"
+            "{\"id\":\"climate.heat_pump\",\"name\":\"Heat pump\"}]";
+        static const char heating[] = "{\"state\":\"heat\",\"climate\":{\"cur\":68,\"target\":71,\"min\":50,\"max\":90,"
+            "\"unit\":\"F\",\"action\":\"heating\",\"modes\":[\"off\",\"heat\",\"cool\",\"heat_cool\"],"
+            "\"preset\":\"none\",\"presets\":[\"none\",\"eco\"],\"fan\":\"off\",\"fans\":[\"on\",\"off\"]}}";
+        static const char range[] = "{\"state\":\"heat_cool\",\"climate\":{\"cur\":74,\"low\":68,\"high\":75,"
+            "\"min\":50,\"max\":90,\"unit\":\"F\",\"action\":\"cooling\",\"modes\":[\"off\",\"heat\",\"cool\",\"heat_cool\"],"
+            "\"preset\":\"eco\",\"presets\":[\"none\",\"eco\"]}}";
+        static const char pump[] = "{\"state\":\"fan_only\",\"climate\":{\"cur\":23.5,\"min\":16,\"max\":30,\"step\":0.5,"
+            "\"unit\":\"C\",\"action\":\"fan\",\"modes\":[\"off\",\"auto\",\"cool\",\"dry\",\"fan_only\"],"
+            "\"fan\":\"low\",\"fans\":[\"auto\",\"low\",\"high\"]}}";
+        ui_model_set_config(&g_model, cl, strlen(cl));
+        ui_model_set_state(&g_model, "climate.hallway", heating, strlen(heating));
+        ui_model_set_state(&g_model, "climate.upstairs", range, strlen(range));
+        ui_model_set_state(&g_model, "climate.heat_pump", pump, strlen(pump));
+        ui_service();
+        ui_force(UI_BROWSE, 3);    rc |= shot(dir, "50-thermostat-heating");
+        ui_force(UI_ADJUST, 3);    rc |= shot(dir, "51-thermostat-dial");
+        ui_force(UI_BROWSE, 4);    rc |= shot(dir, "52-thermostat-range");
+        ui_force(UI_ADJUST, 4);    rc |= shot(dir, "53-thermostat-range-dial");
+        ui_force(UI_BROWSE, 5);    rc |= shot(dir, "54-thermostat-heat-pump-fan");
+        ui_force(UI_CL_MODES, 3);  rc |= shot(dir, "55-thermostat-modes");
+        ui_force(UI_HOME, 0);
+    }
     LOGI("screenshots written to %s (%s)", dir, rc ? "with errors" : "ok");
     return rc;
 }

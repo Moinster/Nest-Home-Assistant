@@ -123,7 +123,40 @@ container's UTC time.)
 | `<base>/ui/cmd` | Nest → HA | `{"entity_id":"light.kitchen","action":"toggle"}`, `{"entity_id":"light.kitchen","action":"set_level","level":60}`, `{"entity_id":"scene.movie","action":"activate"}`, `{"entity_id":"light.k1","action":"turn_on"}` / `turn_off` (the dial and a room's All lights) |
 
 Supported domains: `light` (toggle, brightness), `switch`/`fan`/`input_boolean` (toggle),
-`media_player` (play/pause, volume), `scene`/`script` (activate).
+`media_player` (play/pause, volume), `scene`/`script` (activate), `climate` (see Thermostats).
+
+### Thermostats
+
+Any HA `climate` entity works, whatever its integration. The integration sends what the entity
+supports, inside its state message:
+
+```json
+{"state": "heat_cool", "level": null, "dim": true, "climate": {
+  "cur": 70, "target": null, "low": 68, "high": 75, "min": 50, "max": 90, "step": null,
+  "unit": "F", "action": "cooling", "hum": 45, "modes": ["off", "heat", "cool", "heat_cool"],
+  "preset": "none", "presets": ["none", "eco"], "fan": "off", "fans": ["on", "off"]}}
+```
+
+- **Screen:**
+  - What the HVAC is doing (Heating, Cooling, Drying, Fan, Idle, Off).
+  - The setpoint, big: one target, `low - high` in a range mode, or the mode name when there's no setpoint (e.g. fan only).
+  - Below it, "Inside 70°", the mode and the preset.
+  - The ring is orange when heating, blue when cooling, amber when drying, teal for the fan, and grey when idle.
+- **Dial (click):**
+  - Turning changes the setpoint in the entity's `step` (1 °F / 0.5 °C by default), within min/max. It's sent about 1.5 s after you stop turning, or when the dial closes.
+  - In a range, the first click moves from the low setpoint to the high one, and the next click closes. The selected setpoint is drawn in the accent colour.
+  - The dial closes itself after 10 s.
+- **Modes (hold):** a list of the entity's HVAC modes, presets (e.g. Eco, Away) and fan modes. Click one to set it, hold to go back.
+- **Commands** (`ui/cmd`):
+  - `{"action":"set_temperature","temperature":71}`, or `"low"`/`"high"` for a range
+  - `{"action":"set_hvac_mode","mode":"cool"}`
+  - `{"action":"set_preset_mode","preset":"eco"}`
+  - `{"action":"set_fan_mode","fan":"auto"}`
+- **Checks on the HA side:** the integration only accepts names the entity offers and temperatures within its min/max.
+
+| Heating | Range dial | Modes |
+|---|---|---|
+| ![](screenshots/ui/50-thermostat-heating.png) | ![](screenshots/ui/53-thermostat-range-dial.png) | ![](screenshots/ui/55-thermostat-modes.png) |
 
 ### Layout
 

@@ -185,6 +185,59 @@ static void test_layout(void)
           m.layout.known && m.layout.n == 4, "entity list update keeps the layout");
 }
 
+static void test_climate(void)
+{
+    static ui_model m;
+    char out[256];
+    const ui_entity *e;
+    /* Three shapes: a Nest (range, presets), a heat-only boiler, a °C heat pump with fan modes. */
+    ui_model_init(&m);
+    CHECK(ui_model_set_config(&m, S("[{\"id\":\"climate.nest\",\"name\":\"Hallway\"},{\"id\":\"climate.boiler\"},"
+                                    "{\"id\":\"climate.heatpump\",\"name\":\"Heat pump\"}]")) == 3, "climate config");
+    CHECK(m.e[0].type == ENT_CLIMATE && m.e[2].type == ENT_CLIMATE, "climate type from the domain");
+
+    CHECK(ui_model_set_state(&m, "climate.nest", S("{\"state\":\"heat_cool\",\"level\":null,\"dim\":true,\"climate\":"
+        "{\"cur\":70,\"target\":null,\"low\":68,\"high\":75,\"min\":50,\"max\":90,\"step\":null,\"unit\":\"F\","
+        "\"action\":\"cooling\",\"hum\":45,\"modes\":[\"off\",\"heat\",\"cool\",\"heat_cool\"],"
+        "\"preset\":\"none\",\"presets\":[\"none\",\"eco\"],\"fan\":null,\"fans\":[]}}")) == 0, "nest state");
+    e = &m.e[0];
+    CHECK(e->on && e->cl.known && e->cl.fahrenheit && e->cl.low == 68 && e->cl.high == 75 && e->cl.target != e->cl.target,
+          "nest: range, no single target");
+    CHECK(e->cl.modes == ((1u << CLM_OFF) | (1u << CLM_HEAT) | (1u << CLM_COOL) | (1u << CLM_HEAT_COOL)), "nest modes");
+    CHECK(e->cl.n_presets == 2 && !strcmp(e->cl.presets[1], "eco") && !strcmp(e->cl.preset, "none") && e->cl.n_fans == 0,
+          "nest presets, no fan modes");
+    CHECK(!strcmp(e->cl.action, "cooling") && e->cl.cur == 70 && e->cl.hum == 45, "nest action, inside temp, humidity");
+    CHECK(!strcmp(ui_entity_state_text(e, out, sizeof out), "Heat/Cool"), "state text: mode label");
+
+    CHECK(ui_model_set_state(&m, "climate.boiler", S("{\"state\":\"heat\",\"climate\":{\"cur\":19.5,\"target\":21,"
+        "\"min\":7,\"max\":30,\"step\":0.5,\"unit\":\"C\",\"modes\":[\"heat\",\"off\"]}}")) == 0, "boiler state");
+    e = &m.e[1];
+    CHECK(!e->cl.fahrenheit && e->cl.target == 21 && e->cl.step == 0.5 && !e->cl.action[0] && e->cl.n_presets == 0,
+          "heat-only °C: one target, no action, no presets");
+    CHECK(ui_cmd_climate_temp(e, 21.5, out, sizeof out) > 0 &&
+          !strcmp(out, "{\"entity_id\":\"climate.boiler\",\"action\":\"set_temperature\",\"temperature\":21.5}"),
+          "set_temperature 21.5 (%s)", out);
+    CHECK(ui_cmd_climate_temp(e, 22, out, sizeof out) > 0 && strstr(out, "\"temperature\":22}"), "whole numbers without .0");
+
+    CHECK(ui_model_set_state(&m, "climate.heatpump", S("{\"state\":\"fan_only\",\"climate\":{\"cur\":23,\"target\":null,"
+        "\"unit\":\"C\",\"action\":\"fan\",\"modes\":[\"off\",\"auto\",\"cool\",\"dry\",\"fan_only\",\"bogus\"],"
+        "\"fan\":\"low\",\"fans\":[\"auto\",\"low\",\"medium\",\"high\",\"top\",\"turbo\",\"extra\"]}}")) == 0, "heat pump");
+    e = &m.e[2];
+    CHECK(e->on && e->cl.modes == ((1u << CLM_OFF) | (1u << CLM_AUTO) | (1u << CLM_COOL) | (1u << CLM_DRY) | (1u << CLM_FAN)),
+          "heat pump modes (unknown names ignored)");
+    CHECK(e->cl.n_fans == UI_CL_NAMES && !strcmp(e->cl.fan, "low"), "fan modes, capped at %d", UI_CL_NAMES);
+    CHECK(e->cl.target != e->cl.target, "fan_only: no target");
+    CHECK(ui_cmd_climate_range(&m.e[0], 67, 76.5, out, sizeof out) > 0 &&
+          !strcmp(out, "{\"entity_id\":\"climate.nest\",\"action\":\"set_temperature\",\"low\":67,\"high\":76.5}"),
+          "range command (%s)", out);
+    CHECK(ui_cmd_climate_named(e, "set_hvac_mode", "mode", "dry", out, sizeof out) > 0 &&
+          !strcmp(out, "{\"entity_id\":\"climate.heatpump\",\"action\":\"set_hvac_mode\",\"mode\":\"dry\"}"), "mode command");
+    CHECK(ui_cmd_climate_named(e, "set_fan_mode", "fan", "turbo", out, sizeof out) > 0 && strstr(out, "\"fan\":\"turbo\""),
+          "fan command");
+    CHECK(ui_cmd_climate_temp(&m.e[0], 70, out, sizeof out) > 0, "nest: single target command too");
+    CHECK(ui_model_set_state(&m, "climate.heatpump", S("{\"state\":\"off\"}")) == 0 && !m.e[2].on, "off");
+}
+
 static void test_theme(void)
 {
     static ui_model m;
@@ -218,6 +271,7 @@ int main(void)
     test_rooms();
     test_layout();
     test_theme();
+    test_climate();
     printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

@@ -151,6 +151,28 @@ async def test_weather_and_calendar(hass: HomeAssistant, mqtt_mock) -> None:
     assert _published(mqtt_mock)[f"{BASE}/weather"]["night"] is False
 
 
+async def test_climate(hass: HomeAssistant, mqtt_mock) -> None:
+    hass.states.async_set("climate.hall", "heat", {
+        "hvac_modes": ["off", "heat", "cool"], "temperature": 70, "current_temperature": 68, "min_temp": 50,
+        "max_temp": 90, "hvac_action": "heating", "preset_modes": ["none", "eco"], "preset_mode": "none",
+        "supported_features": 1 | 16, "friendly_name": "Hall"})
+    set_temp = async_mock_service(hass, "climate", "set_temperature")
+    set_mode = async_mock_service(hass, "climate", "set_hvac_mode")
+    await _setup(hass, {"entities": ["climate.hall"]})
+    st = _published(mqtt_mock)[f"{BASE}/state/climate.hall"]
+    assert st["state"] == "heat" and st["climate"]["target"] == 70 and st["climate"]["presets"] == ["none", "eco"]
+    assert st["climate"]["unit"] == ("F" if "F" in hass.config.units.temperature_unit else "C")
+    async_fire_mqtt_message(hass, f"{BASE}/cmd", json.dumps(
+        {"entity_id": "climate.hall", "action": "set_temperature", "temperature": 72}))
+    async_fire_mqtt_message(hass, f"{BASE}/cmd", json.dumps(
+        {"entity_id": "climate.hall", "action": "set_hvac_mode", "mode": "cool"}))
+    async_fire_mqtt_message(hass, f"{BASE}/cmd", json.dumps(
+        {"entity_id": "climate.hall", "action": "set_hvac_mode", "mode": "heat_cool"}))   # not offered
+    await hass.async_block_till_done()
+    assert [c.data["temperature"] for c in set_temp] == [72.0]
+    assert [c.data["hvac_mode"] for c in set_mode] == ["cool"]
+
+
 async def test_unload(hass: HomeAssistant, mqtt_mock) -> None:
     entry = await _setup(hass, {"entities": []})
     assert await hass.config_entries.async_unload(entry.entry_id)
