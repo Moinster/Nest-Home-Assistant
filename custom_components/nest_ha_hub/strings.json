@@ -1,0 +1,60 @@
+{
+  "config": {
+    "flow_title": "Nest {node_id}",
+    "step": {
+      "user": {
+        "title": "Add a Nest",
+        "description": "The Nest must be running the nest-ha app and connected to the same MQTT broker as Home Assistant. Usually it is found automatically.",
+        "data": {
+          "node_id": "Node id"
+        },
+        "data_description": {
+          "node_id": "The app's --node-id (MQTT topics nest_ha/<node id>/...). nest_ha unless you changed it."
+        }
+      },
+      "confirm": {
+        "title": "Nest found",
+        "description": "A Nest running nest-ha was found on MQTT (node id {node_id}). Add it? Afterwards, open Configure to pick what its screen shows."
+      }
+    },
+    "error": {
+      "invalid_node_id": "Letters, digits, - and _ only."
+    },
+    "abort": {
+      "already_configured": "This Nest is already added.",
+      "invalid_discovery_info": "Not a nest-ha status topic."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "What the Nest shows",
+        "description": "Only the entities picked here (and the lights in the picked rooms) can be controlled from the Nest's ring.",
+        "data": {
+          "entities": "Devices",
+          "rooms": "Rooms",
+          "weather_entity": "Weather",
+          "calendars": "Calendars",
+          "glance_entities": "Glance entities"
+        },
+        "data_description": {
+          "entities": "Lights, switches, fans, speakers, scenes and scripts. Each gets its own screen. Drag to reorder.",
+          "rooms": "Each room gets one screen. Click it on the Nest to control its lights one by one or all at once. Light groups are skipped.",
+          "weather_entity": "Background and outdoor temperature on the home screen, and the Forecast screen.",
+          "calendars": "Upcoming events (next 7 days) on a Calendar screen.",
+          "glance_entities": "Up to 5, shown as name and value (trash day, packages, alarm...). Rename the entity in Home Assistant to change its label."
+        }
+      },
+      "order": {
+        "title": "Screen order",
+        "description": "The screens in the order the Nest's ring steps through them. To move one, remove it and add it again: it goes to the end. Screens left out are added back at the end. Home comes before the first screen and Settings after the last.",
+        "data": {
+          "screen_order": "Screens"
+        }
+      }
+    },
+    "error": {
+      "too_many_glance": "Pick at most 5 glance entities."
+    }
+  }
+}

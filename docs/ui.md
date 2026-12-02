@@ -82,7 +82,7 @@ container's UTC time.)
     `--units`, `--ring-step` and `--click` on the command line override the file.
   - Clockwise moves forward (the ring sensor counts the other way, so the driver negates
     it; `--ring-reverse 1` restores the raw direction).
-- **Rooms:** pick HA areas in the blueprint and each becomes one stop ("Kitchen, 2 of 3
+- **Rooms:** pick HA areas (in the integration or blueprint) and each becomes one stop ("Kitchen, 2 of 3
   on"). Click it for a list: **‹ Back**, **All lights** (turns everything off if any light
   is on, otherwise all on), then each light. Click a light to open its dial (below); it
   controls only that light, and a click goes back to the list.
@@ -153,10 +153,20 @@ Rules:
 - **Versioning:** `version` is 1. Fields a Nest doesn't know are ignored. `theme` is reserved for later and is null for now.
 - **Size:** at most 24 screens.
 
-The blueprint publishes today's order on every announce: forecast, calendar, glance,
+The integration publishes the order set in its options (default: forecast, calendar,
+glance, devices, rooms). The blueprint publishes today's order on every announce: forecast, calendar, glance,
 the picked entities, then the picked rooms.
 
-## Home Assistant side: blueprint
+## Home Assistant side
+
+**Use the integration:** the Nest HA Hub integration
+([docs/integration.md](integration.md), installed from HACS) sends all of these topics
+and carries out the commands. Everything is set in HA's UI, including the screen order.
+
+The blueprint below does the same job and still works. Use one or the other, not both:
+disable the blueprint's automation once the integration is set up.
+
+### Blueprint (older)
 
 [`ha/blueprints/nest_ha_screen.yaml`](../ha/blueprints/nest_ha_screen.yaml) is an
 automation blueprint that does all three jobs:

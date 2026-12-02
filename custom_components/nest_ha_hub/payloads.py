@@ -1,0 +1,276 @@
+"""JSON payloads for the Nest's screen, built from plain data.
+
+No Home Assistant imports here, so these are unit-tested on their own. The shapes are
+the same as the ones the blueprint (ha/blueprints/nest_ha_screen.yaml) sends; the topics
+are described in docs/ui.md.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import date, datetime, timedelta, tzinfo
+from typing import Any
+
+from .const import (
+    CALENDAR_DAYS,
+    FORECAST_DAYS,
+    FORECAST_HOURS,
+    LAYOUT_VERSION,
+    PAGE_ITEMS_MAX,
+    ROOM_PREFIX,
+    TOKEN_CALENDAR,
+    TOKEN_FORECAST,
+    TOKEN_GLANCE,
+)
+
+LABEL_MAX = 38   # the Nest keeps 39 bytes of a label
+VALUE_MAX = 26   # ... and 27 of a value
+
+
+def _round(x: float) -> int:
+    """Round half up, like Jinja's round(0) (Python's round() rounds half to even)."""
+    return int(x + 0.5) if x >= 0 else -int(-x + 0.5)
+
+
+def _hour12(dt: datetime, minutes: bool) -> str:
+    """'4 PM' / '4:05 PM' without relying on the platform's strftime('%-I')."""
+    h = dt.hour % 12 or 12
+    ampm = "AM" if dt.hour < 12 else "PM"
+    return f"{h}:{dt.minute:02d} {ampm}" if minutes else f"{h} {ampm}"
+
+
+# ---- device states -------------------------------------------------------------------
+
+def is_dimmable(entity_id: str, attrs: dict[str, Any]) -> bool:
+    """False only for lights whose color modes are all 'onoff' (plugs, relays)."""
+    if not entity_id.startswith("light."):
+        return True
+    modes = attrs.get("supported_color_modes") or []
+    return any(m != "onoff" for m in modes)
+
+
+def state_payload(entity_id: str, state: str | None, attrs: dict[str, Any]) -> dict[str, Any]:
+    """ui/state/<entity_id>: {"state": ..., "level": 0..100 or None, "dim": bool}."""
+    domain = entity_id.split(".", 1)[0]
+    dim = is_dimmable(entity_id, attrs)
+    level: int | None = None
+    if domain == "light" and dim:
+        level = _round((attrs.get("brightness") or 0) * 100 / 255) if state == "on" else 0
+    elif domain == "media_player" and attrs.get("volume_level") is not None:
+        level = _round(attrs["volume_level"] * 100)
+    return {"state": state if state is not None else "unknown", "level": level, "dim": dim}
+
+
+# ---- entity list, rooms, layout ------------------------------------------------------
+
+def room_light_name(friendly_name: str, area_name: str) -> str:
+    """'Kitchen Table Chandelier' in Kitchen -> 'Table Chandelier'."""
+    if friendly_name.lower().startswith(area_name.lower() + " "):
+        return friendly_name[len(area_name):].strip()
+    return friendly_name
+
+
+def entities_payload(entities: Iterable[tuple[str, str]], room_items: Iterable[dict[str, str]]) -> list[dict[str, str]]:
+    """ui/entities: picked entities [{id, name}] then room lights [{id, name, room}]."""
+    out: list[dict[str, str]] = [{"id": e, "name": n} for e, n in entities]
+    out.extend({"id": r["id"], "name": r["name"], "room": r["room"]} for r in room_items)
+    return out
+
+
+def layout_payload(order: Iterable[str], room_names: dict[str, str]) -> dict[str, Any]:
+    """ui/layout from the screen order tokens.
+
+    Tokens: "forecast", "page:calendar", "page:glance", an entity id, or "room:<area_id>"
+    (room_names maps area_id -> the room name used in ui/entities). Rooms with no name
+    (unknown area) are left out.
+    """
+    screens: list[dict[str, str]] = []
+    for tok in order:
+        if tok == TOKEN_FORECAST:
+            screens.append({"type": "forecast"})
+        elif tok in (TOKEN_CALENDAR, TOKEN_GLANCE):
+            screens.append({"type": "page", "id": tok.split(":", 1)[1]})
+        elif tok.startswith(ROOM_PREFIX):
+            name = room_names.get(tok[len(ROOM_PREFIX):])
+            if name:
+                screens.append({"type": "room", "name": name})
+        elif "." in tok:
+            screens.append({"type": "entity", "entity_id": tok})
+    return {"version": LAYOUT_VERSION, "theme": None, "screens": screens}
+
+
+def default_order(entities: list[str], rooms: list[str], has_calendar: bool, has_glance: bool) -> list[str]:
+    """The blueprint's order: forecast, calendar, glance, entities, rooms."""
+    order = [TOKEN_FORECAST]
+    if has_calendar:
+        order.append(TOKEN_CALENDAR)
+    if has_glance:
+        order.append(TOKEN_GLANCE)
+    order.extend(entities)
+    order.extend(ROOM_PREFIX + a for a in rooms)
+    return order
+
+
+def resolve_order(saved: list[str] | None, entities: list[str], rooms: list[str],
+                  has_calendar: bool, has_glance: bool) -> list[str]:
+    """The saved order, minus screens no longer picked, plus new ones at the default spot (the end)."""
+    valid = default_order(entities, rooms, has_calendar, has_glance)
+    if not saved:
+        return valid
+    order = [t for t in saved if t in valid]
+    order.extend(t for t in valid if t not in order)
+    return order
+
+
+# ---- weather -------------------------------------------------------------------------
+
+def _unit(temperature_unit: str | None) -> str:
+    return "F" if temperature_unit and "F" in temperature_unit else "C"
+
+
+def weather_payload(condition: str | None, attrs: dict[str, Any], daily: list[dict[str, Any]],
+                    night: bool) -> dict[str, Any]:
+    """ui/weather: condition, outdoor temperature, today's high/low, day/night."""
+    today = daily[0] if daily else {}
+    return {
+        "condition": condition if condition is not None else "unknown",
+        "temperature": attrs.get("temperature"),
+        "unit": _unit(attrs.get("temperature_unit")),
+        "high": today.get("temperature"),
+        "low": today.get("templow"),
+        "night": night,
+    }
+
+
+def _local(dt_str: str, tz: tzinfo) -> datetime:
+    dt = datetime.fromisoformat(dt_str.replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=tz)
+    return dt.astimezone(tz)
+
+
+def forecast_payload(daily: list[dict[str, Any]], hourly: list[dict[str, Any]], temperature_unit: str | None,
+                     tz: tzinfo) -> dict[str, Any]:
+    """ui/forecast: 5 days (from today) and the next 4 hours (skipping the current one)."""
+    days = []
+    for f in daily[:FORECAST_DAYS]:
+        days.append({
+            "day": _local(f["datetime"], tz).strftime("%a"),
+            "cond": f.get("condition"),
+            "hi": f.get("temperature"),
+            "lo": f.get("templow"),
+            "rain": f.get("precipitation_probability"),
+        })
+    hours = []
+    for f in hourly[1:FORECAST_HOURS + 1]:
+        hours.append({
+            "time": _hour12(_local(f["datetime"], tz), minutes=False),
+            "cond": f.get("condition"),
+            "temp": f.get("temperature"),
+        })
+    return {"unit": _unit(temperature_unit), "days": days, "hours": hours}
+
+
+# ---- pages (calendar, glance) --------------------------------------------------------
+
+def calendar_items(events: list[dict[str, Any]], now: datetime, tz: tzinfo) -> list[dict[str, str]]:
+    """The next events: 'Dentist' / 'Today 3:30 PM', 'Tomorrow, all day', 'Fri Dec 5 9:00 AM'.
+
+    events are calendar.get_events responses ({"start", "summary", ...}) from all calendars.
+    """
+    today = now.astimezone(tz).date()
+    items = []
+    for e in sorted(events, key=lambda e: str(e.get("start", "")))[:PAGE_ITEMS_MAX]:
+        start = str(e.get("start", ""))
+        allday = "T" not in start
+        if allday:
+            d: datetime | date = date.fromisoformat(start[:10])
+            dd = d
+        else:
+            d = _local(start, tz)
+            dd = d.date()
+        if dd == today:
+            day = "Today"
+        elif dd == today + timedelta(days=1):
+            day = "Tomorrow"
+        else:
+            day = f"{dd.strftime('%a %b')} {dd.day}"
+        value = day + (", all day" if allday else " " + _hour12(d, minutes=True))  # type: ignore[arg-type]
+        items.append({"label": (e.get("summary") or "Event")[:LABEL_MAX], "value": value})
+    return items
+
+
+def glance_label(friendly_name: str, device_name: str | None) -> str:
+    """Drop the device name HA puts in front: 'blink Home Blink' on device 'blink Home' -> 'Blink'."""
+    if device_name and friendly_name.startswith(device_name + " "):
+        return friendly_name[len(device_name):].strip()
+    return friendly_name
+
+
+def glance_item(label: str, value: str, unit: str | None) -> dict[str, str]:
+    return {"label": label[:LABEL_MAX], "value": (value + (" " + unit if unit else ""))[:VALUE_MAX]}
+
+
+def pages_payload(calendar: list[dict[str, str]] | None, glance: list[dict[str, str]] | None) -> list[dict[str, Any]]:
+    """ui/pages. A page is only sent when its calendars / entities are configured."""
+    pages: list[dict[str, Any]] = []
+    if calendar is not None:
+        pages.append({"id": "calendar", "title": "Calendar", "items": calendar})
+    if glance is not None:
+        pages.append({"id": "glance", "title": "Glance", "items": glance[:PAGE_ITEMS_MAX]})
+    return pages
+
+
+# ---- commands from the ring ----------------------------------------------------------
+
+def command_to_service(cmd: Any, allowed: Iterable[str]) -> tuple[str, str, dict[str, Any]] | None:
+    """Map a ui/cmd message to (domain, service, data), or None if it is refused.
+
+    Only entities in `allowed` (picked entities + lights in picked rooms) are accepted,
+    and only these actions: toggle (play/pause for speakers), turn_on, turn_off,
+    activate (scene/script), set_level (light brightness %, speaker volume %).
+    """
+    if not isinstance(cmd, dict):
+        return None
+    eid, act = cmd.get("entity_id"), cmd.get("action")
+    if not isinstance(eid, str) or not isinstance(act, str) or eid not in set(allowed):
+        return None
+    dom = eid.split(".", 1)[0]
+    target = {"entity_id": eid}
+    try:
+        lvl = int(float(cmd.get("level", 0) or 0))
+    except (TypeError, ValueError):
+        lvl = 0
+    lvl = max(0, min(100, lvl))
+    if act == "toggle":
+        if dom == "media_player":
+            return ("media_player", "media_play_pause", target)
+        return ("homeassistant", "toggle", target)
+    if act in ("turn_on", "turn_off"):
+        return ("homeassistant", act, target)
+    if act == "activate" and dom in ("scene", "script"):
+        return (dom, "turn_on", target)
+    if act == "set_level" and dom == "light":
+        return ("light", "turn_on", {**target, "brightness_pct": lvl})
+    if act == "set_level" and dom == "media_player":
+        return ("media_player", "volume_set", {**target, "volume_level": lvl / 100})
+    return None
+
+
+__all__ = [
+    "CALENDAR_DAYS",
+    "calendar_items",
+    "command_to_service",
+    "default_order",
+    "entities_payload",
+    "forecast_payload",
+    "glance_item",
+    "glance_label",
+    "is_dimmable",
+    "layout_payload",
+    "pages_payload",
+    "resolve_order",
+    "room_light_name",
+    "state_payload",
+    "weather_payload",
+]

@@ -39,9 +39,11 @@ app with ours.
   - Dims when idle and wakes when someone walks up (proximity) or touches the ring.
 - **Sensors to HA** over MQTT with auto-discovery: temperature, humidity and occupancy
   from the backplate, and the ring itself as an event entity.
-- **A Home Assistant blueprint** ([`ha/blueprints/nest_ha_screen.yaml`](ha/blueprints/nest_ha_screen.yaml))
-  where you pick the entities, weather, calendars and glance items. It feeds the screen and
-  carries out the ring's commands, **only for the entities you picked**.
+- **A Home Assistant integration, Nest HA Hub** ([`custom_components/nest_ha_hub`](custom_components/nest_ha_hub),
+  installed from HACS). It finds the Nest over MQTT, and you pick its devices, rooms,
+  weather, calendars, glance items and the order of the screens in HA's settings. It
+  feeds the screen and carries out the ring's commands, **only for the entities you
+  picked**. The older [blueprint](ha/blueprints/nest_ha_screen.yaml) still works.
 
 ## Hardware
 
@@ -82,8 +84,16 @@ Roadmap and decisions: [docs/PLAN.md](docs/PLAN.md).
    ./scripts/build-arm.sh    # app/build-arm/nest-ha for the Nest
    ```
 
-3. **Home Assistant:** an MQTT broker (Mosquitto app) and the MQTT integration, then import
-   the blueprint and pick your entities: [docs/ui.md](docs/ui.md).
+3. **Home Assistant:** an MQTT broker (Mosquitto app) and the MQTT integration, then
+   install **Nest HA Hub** from HACS:
+   1. HACS → ⋮ → **Custom repositories**. Add
+      `https://github.com/Moinster/Nest-Home-Assistant` with type **Integration**.
+   2. Download **Nest HA Hub** and restart Home Assistant.
+   3. **Settings → Devices & services.** Add the discovered Nest, or use Add integration →
+      Nest HA Hub with its node id.
+   4. Open **Configure** to pick what the Nest shows.
+
+   Details: [docs/integration.md](docs/integration.md).
 4. **On the Nest:** see "Safety" below before running anything.
    [docs/ui.md](docs/ui.md) and [docs/backplate-protocol.md](docs/backplate-protocol.md)
    describe the options (`--backend nest --backplate /dev/ttyO2 --display fb`).
@@ -110,7 +120,9 @@ app/           nest-ha: the on-device app (C, gnu99; only dependency is vendored
   src/           main loop, MQTT client, HA discovery, backplate driver, UI, settings
   tests/         unit and scripted UI tests (run with scripts/test.sh)
   third_party/   LVGL v8.3.11 (MIT)
-ha/            Home Assistant blueprint for the screen
+custom_components/nest_ha_hub/  Home Assistant integration (HACS), see docs/integration.md
+tests_ha/      its tests (scripts/test-integration.sh, in Docker)
+ha/            the older Home Assistant blueprint for the screen
 docs/          Plan, hardware notes, protocol, UI, guides, screenshots
 toolchain/     Docker image with the ARM toolchain
 scripts/       Build, test and deploy helpers

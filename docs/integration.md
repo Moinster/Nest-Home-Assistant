@@ -1,0 +1,83 @@
+# Home Assistant integration: Nest HA Hub
+
+`custom_components/nest_ha_hub` drives the screen of a Nest running the nest-ha app. It
+replaces the [blueprint](../ha/blueprints/nest_ha_screen.yaml) and does the same job:
+- picks what the Nest shows
+- publishes it over MQTT
+- carries out the commands from the Nest's ring, **only for the entities you picked**
+
+The JSON on the wire is the same, so the Nest app works with either.
+
+## Install (HACS custom repository)
+
+1. Home Assistant needs the **MQTT** integration, connected to the same broker as the Nest.
+2. In HACS, open the ⋮ menu → **Custom repositories**. Add
+   `https://github.com/Moinster/Nest-Home-Assistant` with type **Integration**.
+3. Search HACS for **Nest HA Hub**, download it, and restart Home Assistant.
+4. **Settings → Devices & services.** A running Nest is usually discovered on its own
+   ("Nest found"). If it isn't, choose **Add integration → Nest HA Hub** and enter its
+   node id (`nest_ha` unless the app runs with another `--node-id`).
+5. Open the Nest's **Configure** to pick what it shows (see below). The Nest gets the new
+   screens straight away.
+
+If you used the blueprint before, **disable its automation** once the integration is set
+up. Otherwise both answer the Nest.
+
+## Options
+
+| Option | What it does |
+|---|---|
+| Devices | Lights, switches, fans, speakers, scenes, scripts. One screen each; drag to reorder. |
+| Rooms | HA areas. One screen per room listing its lights (light groups skipped, the room's name removed from each light's name). |
+| Weather | Home screen backdrop, outdoor temperature, Forecast screen. |
+| Calendars | Calendar screen with the next 5 events of the coming 7 days. |
+| Glance entities | Up to 5 entities shown as name + value. The name comes from HA (rename the entity to change it), without the device name in front. |
+| Screen order (2nd page) | The order of all screens: Forecast, Calendar, Glance, each device and each room. Home is always first and Settings last. |
+
+The Nest's own settings (brightness, ring click, ring speed, units, Wi-Fi) stay on the
+Nest, under its Settings screen.
+
+## What it does at run time
+
+All topics are under `nest_ha/<node id>/ui/`, described in [ui.md](ui.md#mqtt-topics).
+
+- **When the Nest comes online** (it publishes `nest_ha/<node id>/status` = `online`) and
+  when HA starts, it sends everything, retained:
+  - `entities`
+  - `layout`
+  - every `state/<entity_id>`
+  - `weather`
+  - `forecast`
+  - `pages`
+- **States:** a device's state is re-sent whenever it changes. That covers picked entities
+  and the lights in picked rooms. `dim` is false for lights that are on/off only.
+- **Weather:** sent every 30 minutes, when the weather entity changes, and at
+  sunrise/sunset (day/night backdrop).
+- **Calendar and Glance:** sent every 5 minutes.
+- **Commands** (`cmd`) are carried out in order:
+  - `toggle`, which is play/pause for speakers
+  - `turn_on`, `turn_off`
+  - `activate`, for scenes and scripts
+  - `set_level`, which sets light brightness or speaker volume
+
+  A command for an entity that isn't picked, or isn't a light in a picked room, is ignored.
+- **One device per Nest:** each Nest is one HA device. It is the same device the app's own
+  MQTT sensors (temperature, humidity, occupancy, ring) appear on.
+
+## Development
+
+The payload builders (`payloads.py`) have no Home Assistant imports. Tests use
+[pytest-homeassistant-custom-component](https://github.com/MatthewFlamm/pytest-homeassistant-custom-component)
+and run in Docker, because Home Assistant doesn't run on Windows:
+
+```bash
+scripts/test-integration.sh
+```
+
+They cover:
+- the payloads, matching the blueprint's JSON
+- the command allow-list
+- the config flow: discovery, manual add, duplicates
+- the options flow: the glance limit and the order
+- the runtime, against a mocked MQTT: rooms with device-area lights and light groups,
+  state changes, the "online" re-announce, weather and calendar, day/night, commands
