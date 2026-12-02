@@ -10,7 +10,8 @@
 #                                  nest-ha.env (MQTT settings from .env, mode 600)
 #   /media/data/nest-ha/backup/rcS.orig   the original /etc/init.d/rcS (first install only)
 #   /etc/init.d/rcS                one added line, before monit starts:
-#       [ -x /media/data/nest-ha/nest-ha-boot ] && /media/data/nest-ha/nest-ha-boot hook # nest-ha
+#       [ -f /media/data/nest-ha/nest-ha-boot ] && sh /media/data/nest-ha/nest-ha-boot hook # nest-ha
+#   (/media/data is noexec: at each nest-ha boot the app is copied to /media/scratch/nest-ha/)
 # Nothing else on / is modified; nlclient and its files stay as they are. On each boot
 # nest-ha-boot decides between nest-ha and the stock app (see device/nest-ha-boot).
 # Undo: scripts/uninstall.sh. See docs/boot.md.
@@ -49,6 +50,7 @@ STATE=$(remote sh -s <<EOF | tr -d '\r'
 test -x /nestlabs/sbin/nlclient && echo nlclient=yes || echo nlclient=no
 grep -q '^\${INITDIR}/monit start' /etc/init.d/rcS && echo monitline=yes || echo monitline=no
 grep -q '$MARK\$' /etc/init.d/rcS && echo hook=yes || echo hook=no
+awk -v l='$HOOK_LINE' '\$0 == l { f = 1 } END { exit !f }' /etc/init.d/rcS && echo hookcur=yes || echo hookcur=no
 test -e $NH/backup/rcS.orig && echo backup=yes || echo backup=no
 test -e $NH/boot-stock && echo bootstock=yes || echo bootstock=no
 df /media/data | awk 'NR==2 {print "free=" \$4}'
@@ -64,7 +66,8 @@ say "Plan:"
 say "  copy nest-ha ($(local_md5 "$BIN")), nest-ha-boot, nest-ha.monitrc to $NH/"
 say "  write $NH/nest-ha.env (MQTT broker $HOST_IP:${NEST_HA_PORT:-1883}, user from .env; mode 600)"
 if [ "$(get backup)" = no ]; then say "  back up /etc/init.d/rcS to $NH/backup/rcS.orig"; fi
-if [ "$(get hook)" = yes ]; then say "  /etc/init.d/rcS: hook line already there (unchanged)"
+if [ "$(get hookcur)" = yes ]; then say "  /etc/init.d/rcS: hook line already there (unchanged)"
+elif [ "$(get hook)" = yes ]; then say "  /etc/init.d/rcS: replace the old hook line with:"; say "      $HOOK_LINE"
 else say "  /etc/init.d/rcS: add before '\${INITDIR}/monit start':"; say "      $HOOK_LINE"; fi
 if [ "$(get bootstock)" = yes ]; then say "  remove $NH/boot-stock (nest-ha was switched off)"; fi
 say "  then: $([ $REBOOT = 1 ] && echo 'reboot the Nest' || echo 'reboot the Nest yourself (or use --reboot) to start nest-ha')"
@@ -99,10 +102,12 @@ chmod 755 nest-ha nest-ha-boot
 chmod 644 nest-ha.monitrc
 chmod 600 nest-ha.env
 [ -e backup/rcS.orig ] || cp -p /etc/init.d/rcS backup/rcS.orig
-if ! grep -q '$MARK\$' /etc/init.d/rcS; then
-    awk -v hook='$HOOK_LINE' '/^\\\$\\{INITDIR\\}\/monit start/ { print hook } { print }' /etc/init.d/rcS > /etc/init.d/rcS.nest-ha
+# (The Nest's BusyBox 1.19 grep has no -x or -c: awk does the exact match and the count.)
+if ! awk -v l='$HOOK_LINE' '\$0 == l { f = 1 } END { exit !f }' /etc/init.d/rcS; then
+    grep -v '$MARK\$' /etc/init.d/rcS |
+        awk -v hook='$HOOK_LINE' '/^\\\$\\{INITDIR\\}\/monit start/ { print hook } { print }' > /etc/init.d/rcS.nest-ha
     sh -n /etc/init.d/rcS.nest-ha
-    grep -q '$MARK\$' /etc/init.d/rcS.nest-ha
+    [ "\$(awk '/$MARK\$/ { n++ } END { print n + 0 }' /etc/init.d/rcS.nest-ha)" = 1 ]
     chmod 755 /etc/init.d/rcS.nest-ha
     mv -f /etc/init.d/rcS.nest-ha /etc/init.d/rcS
 fi

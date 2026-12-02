@@ -2,7 +2,8 @@
 # /etc/monit.d/nlclient.monitrc, so monit starts nest-ha instead of nlclient.
 # There is no "unmonitor" + client_recovery here: if nest-ha keeps stopping, the
 # fallback reboots once into the stock Nest app (no factory reset).
-check process nest-ha matching "^/media/data/nest-ha/nest-ha --backend"
-  start program = "/media/data/nest-ha/nest-ha-boot start" with timeout 20 seconds
-  stop program = "/media/data/nest-ha/nest-ha-boot stop"
-  if 3 restarts within 20 cycles then exec "/media/data/nest-ha/nest-ha-boot fallback"
+# /media/data is noexec: the script runs through sh, the app from /media/scratch.
+check process nest-ha matching "^/media/scratch/nest-ha/nest-ha --backend"
+  start program = "/bin/sh /media/data/nest-ha/nest-ha-boot start" with timeout 20 seconds
+  stop program = "/bin/sh /media/data/nest-ha/nest-ha-boot stop"
+  if 3 restarts within 20 cycles then exec "/bin/sh /media/data/nest-ha/nest-ha-boot fallback"

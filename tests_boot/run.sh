@@ -53,6 +53,7 @@ out=$(bash /work/scripts/install.sh 2>&1); rc=$?
 check '[ $rc -eq 0 ]' "install fails: $out"
 check '[ "$(grep -c "# nest-ha$" /etc/init.d/rcS)" = 1 ]' "hook line not added once"
 check 'grep -B1 "^\${INITDIR}/monit start" /etc/init.d/rcS | head -1 | grep -q "nest-ha-boot hook"' "hook not right before monit start"
+check 'grep -qxF "[ -f /media/data/nest-ha/nest-ha-boot ] && sh /media/data/nest-ha/nest-ha-boot hook # nest-ha" /etc/init.d/rcS'       "hook line isn't the sh one (/media/data is noexec)"
 check 'sh -n /etc/init.d/rcS' "rcS no longer parses"
 check '[ -x /etc/init.d/rcS ]' "rcS lost its exec bit"
 check 'cmp -s /media/data/nest-ha/backup/rcS.orig /tmp/rcS.stock' "rcS backup isn't the original"
@@ -75,6 +76,9 @@ boot() { sh $NH/nest-ha-boot "$@" 2>&1; }
 out=$(boot hook)
 check 'printf "%s" "$out" | grep -q "MOUNT -o bind $NH/nest-ha.monitrc /etc/monit.d/nlclient.monitrc"' "hook doesn't bind-mount the rule: $out"
 check '[ "$(cat $NH/boot-tries)" = 1 ]' "boot counter not 1"
+check 'cmp -s $NH/nest-ha /media/scratch/nest-ha/nest-ha && [ -x /media/scratch/nest-ha/nest-ha ]' "app not copied to /media/scratch"
+check 'grep -q "^check process nest-ha matching \"\^/media/scratch/nest-ha/nest-ha --backend\"" $NH/nest-ha.monitrc' "monit rule doesn't match the scratch copy"
+check '! grep -q "program = \"/media/data" $NH/nest-ha.monitrc' "monit rule execs from noexec /media/data"
 
 echo test > $NH/boot-stock
 out=$(boot hook)
@@ -111,6 +115,15 @@ check 'cmp -s /etc/init.d/rcS /tmp/rcS.stock' "rcS not restored exactly"
 check '[ -e $NH/boot-stock ]' "uninstall doesn't set boot-stock"
 out=$(bash /work/scripts/uninstall.sh --purge 2>&1)
 check '[ $? -eq 0 ] && [ ! -e $NH ] && cmp -s /etc/init.d/rcS /tmp/rcS.stock' "purge failed: $out"
+
+# An older install's hook line is replaced, not duplicated.
+bash /work/scripts/install.sh > /dev/null 2>&1
+sed -i 's|^\[ -f .*# nest-ha$|[ -x /media/data/nest-ha/nest-ha-boot ] \&\& /media/data/nest-ha/nest-ha-boot hook # nest-ha|' /etc/init.d/rcS
+out=$(bash /work/scripts/install.sh 2>&1)
+check 'printf "%s" "$out" | grep -q "replace the old hook line"' "old hook line not reported: $out"
+check '[ "$(grep -c "# nest-ha$" /etc/init.d/rcS)" = 1 ] && grep -q "&& sh /media/data" /etc/init.d/rcS' "old hook line not replaced"
+bash /work/scripts/uninstall.sh > /dev/null 2>&1
+check 'cmp -s /etc/init.d/rcS /tmp/rcS.stock' "rcS not restored after the upgrade"
 
 # rcS changed by someone else after install: only our line is removed.
 bash /work/scripts/install.sh > /dev/null 2>&1
