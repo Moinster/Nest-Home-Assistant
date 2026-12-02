@@ -76,7 +76,8 @@ container's UTC time.)
     **Units** °F/°C, **Clock** 12 h (5:38 PM) / 24 h, **Ring speed** fast/normal/slow
     (36/52/72 sensor counts per step; default Normal), **Screen off** after 1/2/5/10 min or never.
   - **About:** app version, IP, Wi-Fi network, uptime.
-  - **Restart:** click twice within 4 s to reboot the Nest.
+  - **Restart:** click twice within 4 s to reboot the Nest (the first click shows "Confirm?" and
+    "Click again to restart").
   - Saved to `/media/data/nest-ha.conf` (survives reboots; `--config` to change).
     `--units`, `--ring-step` and `--click` on the command line override the file.
   - Clockwise moves forward (the ring sensor counts the other way, so the driver negates
@@ -97,7 +98,8 @@ container's UTC time.)
     clockwise = on, counter-clockwise = off.
   - **Long-press:** on/off (play/pause for a speaker).
   - **Click** (or 10 s idle): close the dial, back to browsing or the room list.
-- **Long text** (names, calendar events, glance values, the selected room row) scrolls
+- **Long text** (names, calendar events, glance values, the selected row in a room or
+  Settings, the Wi-Fi network name) scrolls
   sideways instead of being cut off, pausing ~1.5 s at the start of each loop.
 - **Idle:** after 30 s with no input the screen returns home and dims to 20 %. After 2 min
   the backlight turns off. Motion (the backplate's far PIR, someone walking up) or a hand near the screen (near-PIR) or the ring wakes it. A

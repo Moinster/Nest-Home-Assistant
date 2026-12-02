@@ -298,6 +298,14 @@ int main(void)
         while (*cmd()) ;
     }
 
+    /* Settings -> Restart needs a second click. */
+    in(EV_CLICK, 0);                                              /* settings list, row Wi-Fi */
+    { int k; for (k = 0; k < 12; k++) in(EV_ROTATE, 1); }         /* clamps at the last row: Restart */
+    in(EV_CLICK, 0);
+    CHECK(ui_get_mode() == UI_SETTINGS && ui_take_action() == UI_ACT_NONE, "first click on Restart only asks");
+    in(EV_CLICK, 0);
+    CHECK(ui_take_action() == UI_ACT_REBOOT, "second click restarts");
+
     ui_close();
     printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
