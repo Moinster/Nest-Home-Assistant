@@ -68,12 +68,13 @@ container's UTC time.)
 - **Glance:** up to 4 entities you pick, as name + value (trash day, packages, energy,
   door locks...). Numbers use HA's display precision, other states HA's translated names.
 - **Settings** (the last stop on the ring; also reachable when HA has sent nothing):
-  click to open the list, turn to pick a row, click to change, hold to go back.
+  click to open the list, turn to pick a row, click to change. The top row, **‹ Back**,
+  goes back (holding the ring still works as a shortcut everywhere).
   - **Wi-Fi:** shows the network, signal and IP, plus a QR code for the setup page and a
     4-digit PIN (see below).
   - **Brightness** (turn to set, 10-100 %), **Ring click** off/classic/soft/sharp (classic = the stock Nest click: 2 kHz for ~5.5 ms on the pwm-beeper, measured by tracing the Nest's app),
     **Units** °F/°C, **Clock** 12 h (5:38 PM) / 24 h, **Ring speed** fast/normal/slow
-    (8/14/20 sensor counts per step), **Screen off** after 1/2/5/10 min or never.
+    (11/18/26 sensor counts per step; default Normal), **Screen off** after 1/2/5/10 min or never.
   - **About:** app version, IP, Wi-Fi network, uptime.
   - **Restart:** click twice within 4 s to reboot the Nest.
   - Saved to `/media/data/nest-ha.conf` (survives reboots; `--config` to change).
@@ -84,7 +85,8 @@ container's UTC time.)
   on"). Click it for a list: **All lights** (turns everything off if any light is on,
   otherwise all on), then each light. Click a light to control it like any device (click
   toggles, turn for brightness); while a light is open, turning moves to the next light in
-  the room. Hold goes back one level.
+  the room, and turning past the first or last light returns to the list. The list's top
+  row, **‹ Back**, returns to browsing; holding the ring goes back one level anywhere.
 - **Browse:** one entity per screen. **Turn** the ring to step through the entities
   (wraps around). **Click** toggles a light/switch/fan, plays or pauses a media player,
   or runs a scene/script. **Long-press** goes back home.

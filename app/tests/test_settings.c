@@ -28,7 +28,7 @@ static void test_settings_file(void)
     close(fd);
 
     settings_defaults(&a);
-    CHECK(a.brightness == 100 && a.click == 1 && a.fahrenheit && a.ring_step == 14 && !a.clock24, "defaults");
+    CHECK(a.brightness == 100 && a.click == 1 && a.fahrenheit && a.ring_step == 18 && !a.clock24, "defaults");
     a.brightness = 40; a.click = 0; a.fahrenheit = 0; a.ring_step = 12; a.off_s = 300; a.clock24 = 1;
     CHECK(settings_save(&a, path) == 0, "save");
     settings_defaults(&b);
