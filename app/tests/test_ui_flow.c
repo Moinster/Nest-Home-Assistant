@@ -68,9 +68,13 @@ int main(void)
     in(EV_ROTATE, 1);
     CHECK(ui_get_sel() == 2, "browse forward to #2");
     in(EV_ROTATE, 1);
-    CHECK(ui_get_sel() == 0, "wraps to #0");
+    CHECK(ui_get_mode() == UI_HOME, "past the last stop: home is in the rotation");
+    in(EV_ROTATE, 1);
+    CHECK(ui_get_mode() == UI_BROWSE && ui_get_sel() == 0, "then #0 again");
     in(EV_ROTATE, -1);
-    CHECK(ui_get_sel() == 2, "wraps backwards to #2");
+    CHECK(ui_get_mode() == UI_HOME, "back past #0: home");
+    in(EV_ROTATE, -1);
+    CHECK(ui_get_mode() == UI_BROWSE && ui_get_sel() == 2, "then the last stop (#2)");
 
     /* Scene: click activates, stays in browse. */
     in(EV_CLICK, 0);

@@ -48,7 +48,7 @@ below, 165 automated checks). Not run on the Nest yet.
 (Grey corners = outside the round panel. Screenshots use sample data; the clock shows the
 container's UTC time.)
 
-- **Home:** clock, room temperature (°F by default, `--units C`), and humidity from the
+  backplate.
   backplate. The orange ring shows the temperature on a 50–90 °F scale.
 - **Weather:** once HA sends the weather, the home screen gets a dark sky gradient
   (blue by day, navy at night) with a faded picture at the top: sun, moon and stars,
@@ -86,7 +86,8 @@ container's UTC time.)
   is on, otherwise all on), then each light. Click a light to open its dial (below); it
   controls only that light, and a click goes back to the list.
 - **Browse:** one entity per screen. **Turn** the ring to step through the entities
-  (wraps around). **Click** opens the device's dial, or runs a scene/script.
+  (Home sits between the last stop, Settings, and the first one; it has no number).
+  **Click** opens the device's dial, or runs a scene/script.
   **Long-press** goes back home.
 - **The dial** (one control for every device, thick ring and big % or On/Off):
   - **Turn**, dimmable lights and speakers: brightness or volume in 5 % steps, down to 0 %

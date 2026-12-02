@@ -43,7 +43,7 @@ static struct {
     int cq_head, cq_n;
     char last_clock[12];
     /* widgets */
-    lv_obj_t *home, *clock, *temp, *temp_unit, *hum, *hint, *temp_arc, *wx_layer, *outside, *hilo;
+    lv_obj_t *home, *clock, *temp, *temp_unit, *hum, *hint, *wx_layer, *outside, *hilo;
     char wx_drawn[32];        /* condition + night the backdrop was drawn for */
     lv_obj_t *ent, *e_arc, *e_icon, *e_name, *e_state, *e_level, *e_pos, *e_hint;
     lv_obj_t *fcv, *pgv;      /* forecast and list (calendar/glance) views, rebuilt on draw */
@@ -190,8 +190,6 @@ static void build(void)
     lv_obj_set_size(U.wx_layer, DISP_W, DISP_H);
     lv_obj_set_pos(U.wx_layer, 0, 0);
     lv_obj_clear_flag(U.wx_layer, LV_OBJ_FLAG_SCROLLABLE);
-    U.temp_arc = ring_arc(U.home, 296, 6);
-    lv_obj_set_style_arc_color(U.temp_arc, C_TEMP, LV_PART_INDICATOR);
     /* Positions are set in layout_home(): with weather the art takes the top and the
      * clock moves to the bottom. */
     U.clock = label(U.home, &lv_font_montserrat_28, C_DIM, 0);
@@ -289,7 +287,7 @@ static void draw_weather(void)
 static void draw_home(void)
 {
     char t[16], h[32];
-    double c = U.sensors.temperature_c, lo = U.fahrenheit ? 50 : 10, hi = U.fahrenheit ? 90 : 32;
+    double c = U.sensors.temperature_c;
     fmt_temp(t, sizeof t, c);
     lv_label_set_text(U.temp, t);
     lv_label_set_text(U.temp_unit, U.fahrenheit ? "°F" : "°C");
@@ -299,11 +297,6 @@ static void draw_home(void)
     else
         snprintf(h, sizeof h, "Humidity --");
     lv_label_set_text(U.hum, h);
-    if (c == c) {
-        double v = U.fahrenheit ? c * 9.0 / 5.0 + 32.0 : c;
-        int pct = (int)((v - lo) * 100.0 / (hi - lo));
-        lv_arc_set_value(U.temp_arc, pct < 0 ? 0 : pct > 100 ? 100 : pct);
-    }
     lv_label_set_text(U.hint, U.model && U.model->n ? "Turn to control" : "No entities from HA yet");
     draw_weather();
     U.drawn_sensors_ver = U.sensors_ver;
@@ -1039,8 +1032,11 @@ void ui_on_input(const input_event *ev)
         break;
     case UI_BROWSE:
         if (ev->type == EV_ROTATE) {
-            if (n == 0) { show(UI_HOME); break; }
-            U.sel = ((U.sel + (ev->value > 0 ? 1 : -1)) % n + n) % n;
+            /* Home sits between the last stop (Settings) and the first one: it is part of
+             * the rotation but not a numbered stop. */
+            int next = U.sel + (ev->value > 0 ? 1 : -1);
+            if (n == 0 || next < 0 || next >= n) { show(UI_HOME); break; }
+            U.sel = next;
             draw_slot();
         } else if (ev->type == EV_CLICK) {
             if (slot_at(U.sel).k == SL_SETTINGS) { U.set_row = R_WIFI; show(UI_SETTINGS); break; }
