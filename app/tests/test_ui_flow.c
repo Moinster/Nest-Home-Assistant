@@ -158,7 +158,7 @@ int main(void)
         in(EV_ROTATE, -1);
         in(EV_CLICK, 0);
         CHECK(ui_get_mode() == UI_ROOM, "click opens the room list");
-        in(EV_CLICK, 0);                                      /* row 0: All lights, one is on -> all off */
+        in(EV_CLICK, 0);                                      /* row 1: All lights, one is on -> all off */
         {
             char first[256];
             snprintf(first, sizeof first, "%s", cmd());
@@ -166,7 +166,7 @@ int main(void)
                   "All lights: only the lit one is turned off (got %s, mode %d)", first, ui_get_mode());
         }
         in(EV_ROTATE, 1);
-        in(EV_ROTATE, 1);                                     /* row 2: Table */
+        in(EV_ROTATE, 1);                                     /* row 3: Table */
         in(EV_CLICK, 0);
         CHECK(ui_get_mode() == UI_ROOM_ENT, "click opens the light");
         in(EV_CLICK, 0);
@@ -177,11 +177,12 @@ int main(void)
         in(EV_ROTATE, 1);
         in(EV_CLICK, 0);
         CHECK(!strcmp(cmd(), "{\"entity_id\":\"light.k3\",\"action\":\"toggle\"}"), "turning moves to the next light");
-        in(EV_LONG_PRESS, 0);
-        in(EV_LONG_PRESS, 0);
-        CHECK(ui_get_mode() == UI_ROOM, "back to the room list");
-        in(EV_LONG_PRESS, 0);
-        CHECK(ui_get_mode() == UI_BROWSE && ui_get_sel() == 2, "back to browsing at the room");
+        in(EV_LONG_PRESS, 0);                                 /* adjust -> light */
+        in(EV_ROTATE, 1);                                     /* past the last light */
+        CHECK(ui_get_mode() == UI_ROOM, "turning past the last light: back to the list");
+        { int k; for (k = 0; k < 9; k++) in(EV_ROTATE, -1); }   /* clamps at row 0: Back */
+        in(EV_CLICK, 0);
+        CHECK(ui_get_mode() == UI_BROWSE && ui_get_sel() == 2, "Back row: back to browsing at the room");
         while (*cmd()) ;
         ui_model_set_config(&m, cfg, strlen(cfg));            /* restore for the settings checks */
     }
@@ -212,13 +213,19 @@ int main(void)
         in(EV_ROTATE, -3);
         in(EV_CLICK, 0);
         CHECK(ui_get_mode() == UI_SETTINGS && g_last.brightness == 70, "brightness 70 saved (%d)", g_last.brightness);
-        in(EV_ROTATE, -5);                       /* clamps at row 0: Wi-Fi */
+        { int k; for (k = 0; k < 5; k++) in(EV_ROTATE, -1); }   /* clamps at row 0: Back */
+        in(EV_ROTATE, 1);                        /* row 1: Wi-Fi */
         in(EV_CLICK, 0);
         CHECK(ui_get_mode() == UI_WIFI, "Wi-Fi page");
+        in(EV_CLICK, 0);
+        CHECK(ui_get_mode() == UI_SETTINGS, "click: back to the list");
+        in(EV_ROTATE, -1);                       /* row 0: Back */
+        in(EV_CLICK, 0);
+        CHECK(ui_get_mode() == UI_BROWSE, "Back row: back to browsing");
+        in(EV_CLICK, 0);
+        CHECK(ui_get_mode() == UI_SETTINGS, "reopen");
         in(EV_LONG_PRESS, 0);
-        CHECK(ui_get_mode() == UI_SETTINGS, "hold: back to the list");
-        in(EV_LONG_PRESS, 0);
-        CHECK(ui_get_mode() == UI_BROWSE, "hold: back to browsing");
+        CHECK(ui_get_mode() == UI_BROWSE, "hold still goes back");
         CHECK(ui_take_action() == UI_ACT_NONE, "no action requested");
         CHECK(*cmd() == 0, "settings send nothing to HA");
     }

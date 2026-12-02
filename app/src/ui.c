@@ -342,7 +342,7 @@ static lv_color_t color_for(ent_type t)
 static void draw_entity(void)
 {
     const ui_entity *e;
-    char st[32], pos[48], lv[8];
+    char st[32], pos[64], lv[8];
     int adjust = U.mode == UI_ADJUST, has_level, level;
     lv_color_t col;
 
@@ -376,7 +376,7 @@ static void draw_entity(void)
     if (U.focus >= 0) {
         int i, n = 0;
         for (i = 0; i < U.model->n; i++) n += !strcmp(U.model->e[i].room, e->room);
-        snprintf(pos, sizeof pos, "%s  %d / %d", e->room, U.room_row, n);
+        snprintf(pos, sizeof pos, "%s  %d / %d", e->room, U.room_row - 1, n);
     } else {
         snprintf(pos, sizeof pos, "%d / %d", U.sel + 1, slot_count());
     }
@@ -472,9 +472,9 @@ static void draw_page(int idx)
 
 /* ---- settings ---- */
 
-enum { R_WIFI = 0, R_BRIGHT, R_CLICK, R_UNITS, R_CLOCK, R_RING, R_OFF, R_ABOUT, R_RESTART, R_COUNT };
+enum { R_BACK = 0, R_WIFI, R_BRIGHT, R_CLICK, R_UNITS, R_CLOCK, R_RING, R_OFF, R_ABOUT, R_RESTART, R_COUNT };
 static const char *const ROW_NAMES[R_COUNT] = {
-    "Wi-Fi", "Brightness", "Ring click", "Units", "Clock", "Ring speed", "Screen off", "About", "Restart"
+    LV_SYMBOL_LEFT "  Back", "Wi-Fi", "Brightness", "Ring click", "Units", "Clock", "Ring speed", "Screen off", "About", "Restart"
 };
 
 static void row_value(int r, char *buf, size_t cap)
@@ -496,7 +496,7 @@ static void row_value(int r, char *buf, size_t cap)
     }
     case R_CLOCK:  snprintf(buf, cap, "%s", s->clock24 ? "24 h" : "12 h"); break;
     case R_UNITS:  snprintf(buf, cap, "%s", s->fahrenheit ? "\xc2\xb0" "F" : "\xc2\xb0" "C"); break;
-    case R_RING:   snprintf(buf, cap, "%s", s->ring_step <= 10 ? "Fast" : s->ring_step >= 18 ? "Slow" : "Normal"); break;
+    case R_RING:   snprintf(buf, cap, "%s", s->ring_step <= 14 ? "Fast" : s->ring_step >= 22 ? "Slow" : "Normal"); break;
     case R_OFF:
         if (s->off_s >= 24 * 3600) snprintf(buf, cap, "Never");
         else snprintf(buf, cap, "%d min", s->off_s / 60);
@@ -556,7 +556,7 @@ static void draw_settings_list(void)
         lv_obj_align(v, LV_ALIGN_CENTER, 65, y);
     }
     at(U.setv, &lv_font_montserrat_14, C_DIM, 0, 118,
-       U.mode == UI_SET_EDIT ? "Turn to change, click to save" : "Hold to go back");
+       U.mode == UI_SET_EDIT ? "Turn to change, click to save" : "");
 }
 
 static void draw_wifi(void)
@@ -607,7 +607,7 @@ static void draw_about(void)
     at(U.setv, &lv_font_montserrat_20, C_DIM, 0, 4, buf);
     snprintf(buf, sizeof buf, "Up %ldd %ldh %ldm", up / 86400, up / 3600 % 24, up / 60 % 60);
     at(U.setv, &lv_font_montserrat_20, C_DIM, 0, 36, buf);
-    at(U.setv, &lv_font_montserrat_14, C_DIM, 0, 100, "Hold to go back");
+    at(U.setv, &lv_font_montserrat_14, C_DIM, 0, 100, "Click to go back");
 }
 
 static void draw_settings(void)
@@ -628,12 +628,13 @@ static void settings_click(void)
 {
     settings *s = U.set;
     switch (U.set_row) {
+    case R_BACK:   U.mode = UI_BROWSE; break;
     case R_WIFI:   wifi_open(1); U.mode = UI_WIFI; break;
     case R_BRIGHT: U.mode = U.mode == UI_SET_EDIT ? UI_SETTINGS : UI_SET_EDIT; break;
     case R_CLICK:  s->click = (s->click + 1) % 4; settings_changed(); break;
     case R_CLOCK:  s->clock24 = !s->clock24; U.last_clock[0] = 0; settings_changed(); break;
     case R_UNITS:  s->fahrenheit = !s->fahrenheit; settings_changed(); break;
-    case R_RING:   s->ring_step = s->ring_step <= 10 ? 14 : s->ring_step <= 16 ? 20 : 8; settings_changed(); break;
+    case R_RING:   s->ring_step = s->ring_step <= 14 ? 18 : s->ring_step <= 22 ? 26 : 11; settings_changed(); break;
     case R_OFF: {
         static const int opts[] = { 60, 120, 300, 600, 24 * 3600 };
         int i, n = (int)(sizeof opts / sizeof opts[0]);
@@ -679,7 +680,7 @@ static void settings_input(const input_event *ev)
         break;
     case UI_WIFI:
     case UI_ABOUT:
-        if (ev->type == EV_LONG_PRESS || (U.mode == UI_ABOUT && ev->type == EV_CLICK)) {
+        if (ev->type == EV_LONG_PRESS || ev->type == EV_CLICK) {   /* click or hold: back */
             if (U.mode == UI_WIFI) wifi_open(0);
             U.mode = UI_SETTINGS;
         }
@@ -753,12 +754,12 @@ static void draw_room_list(void)
     lv_obj_clean(U.roomv);
     if (!n) return;
     at(U.roomv, &lv_font_montserrat_14, C_DIM, 0, -126, U.model->e[idx[0]].room);
-    if (U.room_row > n) U.room_row = n;
+    if (U.room_row > n + 1) U.room_row = n + 1;
     for (i = -2; i <= 2; i++) {
         int r = U.room_row + i, y = i * 40, sel = i == 0;
         const char *name, *val;
         lv_obj_t *l, *v;
-        if (r < 0 || r > n) continue;
+        if (r < 0 || r > n + 1) continue;
         if (sel) {
             lv_obj_t *pill = lv_obj_create(U.roomv);
             lv_obj_remove_style_all(pill);
@@ -768,9 +769,10 @@ static void draw_room_list(void)
             lv_obj_set_style_bg_color(pill, lv_color_hex(0x2a2f38), 0);
             lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
         }
-        if (r == 0) { name = "All lights"; val = on ? "Turn off" : "Turn on"; }
+        if (r == 0) { name = LV_SYMBOL_LEFT "  Back"; val = ""; }
+        else if (r == 1) { name = "All lights"; val = on ? "Turn off" : "Turn on"; }
         else {
-            const ui_entity *x = &U.model->e[idx[r - 1]];
+            const ui_entity *x = &U.model->e[idx[r - 2]];
             name = x->name;
             /* Compact: "70%", "On" or "Off", so names get the room. */
             if (x->known && x->on && x->level > 0 && x->type == ENT_LIGHT) snprintf(st, sizeof st, "%d%%", x->level);
@@ -784,12 +786,11 @@ static void draw_room_list(void)
         lv_obj_set_size(l, 175, lv_font_get_line_height(&lv_font_montserrat_20));
         lv_obj_align(l, LV_ALIGN_CENTER, -32, y);
         v = at(U.roomv, &lv_font_montserrat_20,
-               r > 0 && U.model->e[idx[r - 1]].on ? C_LIGHT : sel ? C_TEXT : C_DIM, 0, y, val);
+               r > 1 && U.model->e[idx[r - 2]].on ? C_LIGHT : sel ? C_TEXT : C_DIM, 0, y, val);
         lv_obj_set_style_text_align(v, LV_TEXT_ALIGN_RIGHT, 0);
-        lv_obj_set_size(v, r == 0 ? 100 : 60, lv_font_get_line_height(&lv_font_montserrat_20));
-        lv_obj_align(v, LV_ALIGN_CENTER, r == 0 ? 70 : 90, y);
+        lv_obj_set_size(v, r == 1 ? 100 : 60, lv_font_get_line_height(&lv_font_montserrat_20));
+        lv_obj_align(v, LV_ALIGN_CENTER, r == 1 ? 70 : 90, y);
     }
-    at(U.roomv, &lv_font_montserrat_14, C_DIM, 0, 118, "Hold to go back");
 }
 
 /* "All lights": everything off if any light is on, otherwise everything on. */
@@ -813,11 +814,12 @@ static void room_input(const input_event *ev)
         if (ev->type == EV_ROTATE) {
             U.room_row += ev->value > 0 ? 1 : -1;
             if (U.room_row < 0) U.room_row = 0;
-            if (U.room_row > n) U.room_row = n;
+            if (U.room_row > n + 1) U.room_row = n + 1;
             show(UI_ROOM);
         } else if (ev->type == EV_CLICK) {
-            if (U.room_row == 0) { room_all(); show(UI_ROOM); }
-            else { U.focus = idx[U.room_row - 1]; show(UI_ROOM_ENT); }
+            if (U.room_row == 0) show(UI_BROWSE);                 /* Back */
+            else if (U.room_row == 1) { room_all(); show(UI_ROOM); }
+            else { U.focus = idx[U.room_row - 2]; show(UI_ROOM_ENT); }
         } else if (ev->type == EV_LONG_PRESS) {
             show(UI_BROWSE);
         }
@@ -825,10 +827,16 @@ static void room_input(const input_event *ev)
     }
     /* UI_ROOM_ENT: one light of the room, like a device stop. */
     if (ev->type == EV_ROTATE) {
+        /* Turn through the room's lights; past the first or last one goes back to the list. */
         U.room_row += ev->value > 0 ? 1 : -1;
-        if (U.room_row < 1) U.room_row = n;
-        if (U.room_row > n) U.room_row = 1;
-        U.focus = idx[U.room_row - 1];
+        if (U.room_row < 2 || U.room_row > n + 1) {
+            if (U.room_row < 2) U.room_row = 1;
+            if (U.room_row > n + 1) U.room_row = n + 1;
+            U.focus = -1;
+            show(UI_ROOM);
+            return;
+        }
+        U.focus = idx[U.room_row - 2];
         show(UI_ROOM_ENT);
     } else if (ev->type == EV_CLICK && (e = cur_entity())) {
         if (ui_cmd_toggle(e, buf, sizeof buf) > 0) push_cmd(buf);
@@ -961,8 +969,8 @@ void ui_on_input(const input_event *ev)
             U.sel = ((U.sel + (ev->value > 0 ? 1 : -1)) % n + n) % n;
             draw_slot();
         } else if (ev->type == EV_CLICK) {
-            if (slot_at(U.sel).k == SL_SETTINGS) { U.set_row = 0; show(UI_SETTINGS); break; }
-            if (slot_at(U.sel).k == SL_ROOM) { U.room_row = 0; U.focus = -1; show(UI_ROOM); break; }
+            if (slot_at(U.sel).k == SL_SETTINGS) { U.set_row = R_WIFI; show(UI_SETTINGS); break; }
+            if (slot_at(U.sel).k == SL_ROOM) { U.room_row = 1; U.focus = -1; show(UI_ROOM); break; }
             if (!(e = cur_entity())) break;      /* forecast / lists: nothing to toggle */
             if (ui_cmd_toggle(e, buf, sizeof buf) > 0) push_cmd(buf);
             if (ui_entity_has_level(e)) {

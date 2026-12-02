@@ -9,7 +9,7 @@ void settings_defaults(settings *s)
     s->brightness = 100;
     s->click = 1;
     s->fahrenheit = 1;
-    s->ring_step = 14;
+    s->ring_step = 18;
     s->clock24 = 0;
     s->dim_s = 30;
     s->off_s = 120;
