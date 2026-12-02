@@ -136,6 +136,28 @@ static void flakes(lv_obj_t *p, int x0, int y0, int n, uint32_t col)
     for (i = 0; i < n; i++) disc(p, x0 + i * 22 + (i % 2) * 8, y0 + (i % 3) * 16, 4, col);
 }
 
+/* The theme's background: the sky fades into it. Light themes get a paler sky. */
+static uint32_t g_bg = 0x000000;
+static int g_light;
+
+void ui_weather_set_theme(uint32_t bg, int light)
+{
+    g_bg = bg;
+    g_light = light;
+}
+
+/* a*(1-f) + b*f per channel, f in 0..100 */
+static uint32_t blend(uint32_t a, uint32_t b, unsigned f)
+{
+    uint32_t out = 0;
+    int sh;
+    for (sh = 0; sh <= 16; sh += 8) {
+        uint32_t ca = (a >> sh) & 0xff, cb = (b >> sh) & 0xff;
+        out |= ((ca * (100 - f) + cb * f) / 100) << sh;
+    }
+    return out;
+}
+
 void ui_weather_draw(lv_obj_t *layer, const ui_weather *w)
 {
     uint32_t top = 0x000000;
@@ -145,7 +167,7 @@ void ui_weather_draw(lv_obj_t *layer, const ui_weather *w)
     lv_obj_clean(layer);
     g_npts = 0;
     lv_obj_set_style_bg_opa(layer, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(layer, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_color(layer, lv_color_hex(g_bg), 0);
     lv_obj_set_style_bg_grad_dir(layer, LV_GRAD_DIR_NONE, 0);
     if (!w || !w->known) return;
 
@@ -164,10 +186,11 @@ void ui_weather_draw(lv_obj_t *layer, const ui_weather *w)
     case SKY_WIND:   top = night ? 0x111820 : 0x1f2a36; break;
     default:         top = 0x2a1f1f; break;
     }
+    if (g_light) top = blend(top, g_bg, 55);   /* a pale sky on a light background */
     g_sky = top;
     /* Sky at the top fading to black by ~70 % height, behind the temperature. */
     lv_obj_set_style_bg_color(layer, lv_color_hex(top), 0);
-    lv_obj_set_style_bg_grad_color(layer, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_grad_color(layer, lv_color_hex(g_bg), 0);
     lv_obj_set_style_bg_grad_dir(layer, LV_GRAD_DIR_VER, 0);
     lv_obj_set_style_bg_main_stop(layer, 70, 0);
     lv_obj_set_style_bg_grad_stop(layer, 180, 0);

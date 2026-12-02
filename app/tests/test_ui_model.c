@@ -185,6 +185,30 @@ static void test_layout(void)
           m.layout.known && m.layout.n == 4, "entity list update keeps the layout");
 }
 
+static void test_theme(void)
+{
+    static ui_model m;
+    unsigned tv;
+    ui_model_init(&m);
+    CHECK(m.theme.bg == 0x000000 && m.theme.accent == 0xffb030 && !m.theme.light && !strcmp(m.theme.name, "Classic"),
+          "classic theme by default");
+    tv = m.theme_version;
+    CHECK(ui_model_set_theme(&m, S("{\"version\":1,\"name\":\"Light\",\"bg\":\"#F2F2F0\",\"text\":\"1a1a1a\","
+                                   "\"accent\":\"#zzzzzz\",\"dim\":\"#12345\",\"light\":true}")) == 0, "theme parsed");
+    CHECK(m.theme.bg == 0xf2f2f0 && m.theme.text == 0x1a1a1a && m.theme.light && !strcmp(m.theme.name, "Light"),
+          "colours with or without #, upper case");
+    CHECK(m.theme.accent == 0xffb030 && m.theme.dim == 0x8a8a8a && m.theme.surface == 0x2a2f38,
+          "bad or missing colours keep the classic ones");
+    CHECK(m.theme_version != tv, "theme version bumped");
+    tv = m.theme_version;
+    CHECK(ui_model_set_theme(&m, S("{\"version\":1,\"name\":\"Light\",\"bg\":\"#F2F2F0\",\"text\":\"1a1a1a\","
+                                   "\"accent\":\"#zzzzzz\",\"dim\":\"#12345\",\"light\":true}")) == 0 &&
+          m.theme_version == tv, "same theme again: no redraw");
+    CHECK(ui_model_set_theme(&m, S("[1]")) == -1 && m.theme.light, "malformed: old theme kept");
+    CHECK(ui_model_set_theme(&m, "", 0) == 0 && m.theme.bg == 0 && !m.theme.light && m.theme_version != tv,
+          "cleared: back to classic");
+}
+
 int main(void)
 {
     test_json();
@@ -193,6 +217,7 @@ int main(void)
     test_forecast_pages();
     test_rooms();
     test_layout();
+    test_theme();
     printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

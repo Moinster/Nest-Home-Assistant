@@ -1,8 +1,8 @@
 """Runtime for one Nest: publishes its screen topics and carries out the ring's commands.
 
-This is the Python version of ha/blueprints/nest_ha_screen.yaml. Topics (base =
+It replaced the project's earlier automation blueprint (same JSON). Topics (base =
 nest_ha/<node id>/ui) are described in docs/ui.md:
-  entities, state/<entity_id>, weather, forecast, pages, layout  (HA -> Nest, retained)
+  entities, state/<entity_id>, weather, forecast, pages, layout, theme  (HA -> Nest, retained)
   cmd                                                             (Nest -> HA)
 """
 
@@ -31,11 +31,15 @@ from . import payloads as P
 from .const import (
     CALENDAR_DAYS,
     CONF_CALENDARS,
+    CONF_ACCENT,
+    CONF_ACCENT_HEX,
     CONF_ENTITIES,
     CONF_GLANCE,
     CONF_ORDER,
     CONF_ROOMS,
+    CONF_THEME,
     CONF_WEATHER,
+    DEFAULT_THEME,
     GLANCE_MAX,
     PAGES_INTERVAL_MIN,
     TOPIC_PREFIX,
@@ -44,7 +48,7 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
-# Same value text the blueprint shows: rounded numbers (display precision), translated states.
+# Same value text the old blueprint showed: rounded numbers (display precision), translated states.
 _GLANCE_VALUE = "{{ states(e, rounded=True) if is_number(states(e)) else state_translated(e) }}"
 
 
@@ -61,10 +65,13 @@ class NestHub:
         self.calendars: list[str] = list(options.get(CONF_CALENDARS, []))
         self.glance: list[str] = list(options.get(CONF_GLANCE, []))[:GLANCE_MAX]
         self.saved_order: list[str] = list(options.get(CONF_ORDER, []))
+        self.theme: str = options.get(CONF_THEME) or DEFAULT_THEME
+        self.accent: str | None = options.get(CONF_ACCENT)
+        self.accent_hex: str | None = options.get(CONF_ACCENT_HEX)
         self.room_items: list[dict[str, str]] = []
         self._unsubs: list[Any] = []
         self._state_unsub: Any = None
-        self._lock = asyncio.Lock()   # commands in order, like the blueprint's queued mode
+        self._lock = asyncio.Lock()   # commands in order
 
     # ---- lifecycle ----
 
@@ -153,7 +160,8 @@ class NestHub:
             st = self.hass.states.get(eid)
             names.append((eid, (st.attributes.get("friendly_name") if st else None) or eid))
         await self._publish("entities", P.entities_payload(names, self.room_items))
-        await self._publish("layout", P.layout_payload(self.order(), self._room_names()))
+        await self._publish("theme", P.theme_payload(self.theme, self.accent, self.accent_hex))
+        await self._publish("layout", P.layout_payload(self.order(), self._room_names(), self.theme))
         self._track_states()
         for eid in self.allowed:
             await self._publish_state(eid)

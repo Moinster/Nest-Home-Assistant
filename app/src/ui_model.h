@@ -20,6 +20,10 @@
  *                               {"type":"page","id":"calendar"},{"type":"entity","entity_id":"light.x"},
  *                               {"type":"room","name":"Kitchen"}]}  (Home and Settings are implicit.)
  *                               Without one, the rotation comes from entities + pages as before.
+ *   <base>/ui/theme             HA -> Nest, retained: colours as "#rrggbb":
+ *                               {"version":1,"name":"Midnight","bg":"#050b18","surface":"#1a2740",
+ *                               "text":"#e8eefc","dim":"#7f8fb0","faint":"#1a2436","accent":"#40a0ff",
+ *                               "light":false}  (missing fields: the classic look)
  *   <base>/ui/cmd               Nest -> HA: {"entity_id":"light.kitchen","action":"toggle"}
  *                                           {"entity_id":"light.kitchen","action":"set_level","level":60}
  */
@@ -100,6 +104,13 @@ typedef struct {
     char theme[24]; /* reserved (phase 3); "" when null/missing */
 } ui_layout;
 
+/* Screen colours (0xRRGGBB). Defaults: the classic black look with Nest orange. */
+typedef struct {
+    char name[24];
+    unsigned bg, surface, text, dim, faint, accent;
+    int light;      /* light background: the weather sky is drawn paler */
+} ui_theme;
+
 typedef struct {
     ui_entity e[UI_MAX_ENTITIES];
     int n;
@@ -108,6 +119,8 @@ typedef struct {
     ui_page pages[UI_MAX_PAGES];
     int n_pages;
     ui_layout layout;
+    ui_theme theme;
+    unsigned theme_version; /* bumped when the theme changes */
     unsigned version; /* bumped on every change, so the UI knows to redraw */
 } ui_model;
 
@@ -126,6 +139,12 @@ int ui_model_set_pages(ui_model *m, const char *json, size_t len);
  * so the rotation is derived from entities + pages again. Returns the number of screens
  * kept (unknown types are ignored), or -1 if malformed (old layout kept). */
 int ui_model_set_layout(ui_model *m, const char *json, size_t len);
+/* The classic theme (what the Nest shows without a theme message). */
+void ui_theme_default(ui_theme *t);
+/* Apply a theme message: colours given as "#rrggbb" replace the classic ones; others keep
+ * the classic value. An empty payload goes back to classic. Returns 0, or -1 if malformed
+ * (old theme kept). */
+int ui_model_set_theme(ui_model *m, const char *json, size_t len);
 /* Does the entity have an adjustable level (brightness / volume)? */
 int ui_entity_has_level(const ui_entity *e);
 /* Format commands; return length or -1. */

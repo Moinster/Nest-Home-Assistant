@@ -82,7 +82,7 @@ container's UTC time.)
     `--units`, `--ring-step` and `--click` on the command line override the file.
   - Clockwise moves forward (the ring sensor counts the other way, so the driver negates
     it; `--ring-reverse 1` restores the raw direction).
-- **Rooms:** pick HA areas (in the integration or blueprint) and each becomes one stop ("Kitchen, 2 of 3
+- **Rooms:** pick HA areas in the integration and each becomes one stop ("Kitchen, 2 of 3
   on"). Click it for a list: **‹ Back**, **All lights** (turns everything off if any light
   is on, otherwise all on), then each light. Click a light to open its dial (below); it
   controls only that light, and a click goes back to the list.
@@ -118,6 +118,7 @@ container's UTC time.)
 | `<base>/ui/weather` | HA → Nest, retained | `{"condition":"cloudy","temperature":43,"unit":"F","high":47,"low":36,"night":false}`. HA condition names; high/low may be null. |
 | `<base>/ui/forecast` | HA → Nest, retained | `{"unit":"F","days":[{"day":"Tue","cond":"rainy","hi":47,"lo":36,"rain":60}],"hours":[{"time":"4 PM","cond":"cloudy","temp":44}]}`. Up to 5 days and 4 hours; `rain` may be null. |
 | `<base>/ui/pages` | HA → Nest, retained | `[{"id":"calendar","title":"Calendar","items":[{"label":"Dentist","value":"Today 3:30 PM"}]},{"id":"glance","title":"Glance","items":[...]}]`. Up to 3 pages of 5 items, shown in this order; empty pages are skipped. |
+| `<base>/ui/theme` | HA → Nest, retained | Screen colours, see [Theme](#theme) below. Optional: Classic without it. |
 | `<base>/ui/layout` | HA → Nest, retained | The ring rotation, see [Layout](#layout) below. Optional: without it the rotation is derived from `entities` and `pages`. |
 | `<base>/ui/cmd` | Nest → HA | `{"entity_id":"light.kitchen","action":"toggle"}`, `{"entity_id":"light.kitchen","action":"set_level","level":60}`, `{"entity_id":"scene.movie","action":"activate"}`, `{"entity_id":"light.k1","action":"turn_on"}` / `turn_off` (the dial and a room's All lights) |
 
@@ -149,52 +150,51 @@ Rules:
 - **Home and Settings are always there:** Home sits before the first screen and Settings is the last stop. Neither is listed in the layout. `"screens": []` leaves only those two.
 - **Empty screens are skipped:** a screen with nothing to show, such as an entity that isn't in `ui/entities`, an empty page or a missing forecast, is skipped until its data arrives. Unknown `type`s, or screens without their key, are ignored, so newer layouts still work on older Nests.
 - **Live changes:** a new layout takes effect at once, with no restart. The Nest stays on the screen it was showing, wherever that moved to. If that screen is gone, it goes Home.
-- **Bad or cleared layouts:** malformed JSON is ignored and the previous layout is kept. An empty retained message clears the layout. With no layout at all, the Nest uses the old derived rotation: forecast, pages, then the entities, with rooms at their first light. That way older blueprints keep working.
+- **Bad or cleared layouts:** malformed JSON is ignored and the previous layout is kept. An empty retained message clears the layout. With no layout at all, the Nest uses the derived rotation: forecast, pages, then the entities, with rooms at their first light.
 - **Versioning:** `version` is 1. Fields a Nest doesn't know are ignored. `theme` is reserved for later and is null for now.
 - **Size:** at most 24 screens.
 
 The integration publishes the order set in its options (default: forecast, calendar,
-glance, devices, rooms). The blueprint publishes today's order on every announce: forecast, calendar, glance,
-the picked entities, then the picked rooms.
+glance, devices, rooms).
+
+### Theme
+
+`<base>/ui/theme` (retained) sets the screen colours. Every colour is `"#rrggbb"`:
+
+```json
+{"version": 1, "name": "Midnight", "bg": "#060d1f", "surface": "#1c2a47", "text": "#e6edfb",
+ "dim": "#8595b5", "faint": "#18233a", "accent": "#5aa9ff", "light": false}
+```
+
+| Field | Used for |
+|---|---|
+| `bg` | background of every screen. The weather sky on the home screen fades into it. |
+| `surface` | the highlighted row in lists, the Back button |
+| `text` / `dim` | main text / secondary text and hints |
+| `faint` | the empty part of the rings |
+| `accent` | lights that are on, the rings of rooms and lights, the setting being changed, the Wi-Fi PIN |
+| `light` | true for a light background: the weather sky is drawn paler |
+
+- **Applied live:** the theme takes effect at once, with no restart.
+- **Missing or bad colours:** a missing or invalid colour keeps the Classic one.
+- **No theme:** an empty retained message, or no theme at all, means Classic (black, Nest orange).
+- **Fixed colours:** speakers (blue), switches (green), the forecast's rain and the Wi-Fi QR code (black on white) keep their colours in every theme.
+- **Presets live in HA:** the integration sends fully resolved colours, so new presets need no app update. Its presets are Classic, Midnight, Warm, Light and High contrast. Accents can be the theme's own, Nest orange, blue, green, purple, teal, red, or a custom hex colour.
+
+| Midnight | Warm | Light | High contrast |
+|---|---|---|---|
+| ![](screenshots/ui/41-theme-midnight-room.png) | ![](screenshots/ui/40-theme-warm-home.png) | ![](screenshots/ui/40-theme-light-home.png) | ![](screenshots/ui/42-theme-contrast-list.png) |
 
 ## Home Assistant side
 
-**Use the integration:** the Nest HA Hub integration
-([docs/integration.md](integration.md), installed from HACS) sends all of these topics
-and carries out the commands. Everything is set in HA's UI, including the screen order.
+The **Nest HA Hub** integration ([integration.md](integration.md), installed from HACS)
+sends all of these topics and carries out the commands. Everything is set in HA's UI:
+devices, rooms, weather, calendars, glance, screen order and theme. Commands are only
+accepted for the entities picked there (and the lights in the picked rooms), so anything
+else that can publish to the broker can't reach other devices.
 
-The blueprint below does the same job and still works. Use one or the other, not both:
-disable the blueprint's automation once the integration is set up.
-
-### Blueprint (older)
-
-[`ha/blueprints/nest_ha_screen.yaml`](../ha/blueprints/nest_ha_screen.yaml) is an
-automation blueprint that does all three jobs:
-
-1. On HA start, and whenever the Nest connects (its retained `status` = `online`),
-   publish the entity list and every state.
-2. On any state or attribute change of those entities, publish that entity's state.
-3. Publish the weather entity's condition and temperature, plus today's high/low from
-   `weather.get_forecasts`: on change, at sunrise/sunset (day/night backdrop), and every
-   30 min.
-   It also publishes the forecast: daily (and hourly when the weather integration has it).
-4. Lights in the picked **rooms** (HA areas; light groups skipped) are sent with their room
-   name and kept in sync. Their entity IDs come from the areas, so their changes are caught
-   with a `state_changed` event trigger, and a top-level condition drops every other event
-   before the automation runs. Commands are accepted for picked entities and these lights only.
-5. Every 5 minutes, publish the Calendar page (next 7 days from the picked calendars, via
-   `calendar.get_events`) and the Glance page (the picked entities).
-6. Carry out commands from `<base>/ui/cmd`. **Only entities picked in the blueprint are
-   accepted**, so anything else that can publish to the broker can't reach other devices.
-
-To use it (not done yet, nothing has been created in HA):
-
-1. **Settings → Automations & scenes → Blueprints → Import blueprint**, and paste the
-   GitHub URL of the file (it has `source_url`, so it can be re-imported after updates).
-2. **Create automation** from it, then pick the entities in the order you want them on the
-   ring and the weather entity (yours is `weather.forecast_home`). Optionally pick
-   calendars (you have Birthdays, Elem calendar, Family, Family calendar) and any entities
-   for Glance. Keep node id `nest_ha` unless the app runs with another `--node-id`.
+(An automation blueprint did this job before the integration. It was removed once the
+integration had been proven on the Nest. Its JSON was the same.)
 
 ## Wi-Fi setup page
 

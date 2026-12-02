@@ -1,6 +1,6 @@
 """Nest HA Hub: drives the screen of a Nest running the nest-ha app.
 
-Replaces the "Nest HA screen" blueprint: picks what the Nest shows, publishes it over
+Replaced the earlier "Nest HA screen" blueprint: picks what the Nest shows, publishes it over
 MQTT and carries out the commands from the Nest's ring. See docs/integration.md.
 """
 

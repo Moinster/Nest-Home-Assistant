@@ -64,6 +64,14 @@ async def test_options_flow(hass: HomeAssistant, mqtt_mock) -> None:
     # Move the lamp to the front; leave the forecast out (it is put back at the end).
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"screen_order": ["light.a", "page:glance", "switch.b", "page:calendar"]})
+    assert result["step_id"] == "theme"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"theme": "midnight", "accent": "custom", "accent_hex": "nope"})
+    assert result["errors"] == {"accent_hex": "invalid_color"}
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"theme": "midnight", "accent": "custom", "accent_hex": "#00AA88"})
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["theme"] == "midnight" and entry.options["accent"] == "custom"
+    assert entry.options["accent_hex"] == "#00aa88"
     assert entry.options["screen_order"] == ["light.a", "page:glance", "switch.b", "page:calendar", "forecast"]
     assert entry.options["entities"] == ["light.a", "switch.b"]
