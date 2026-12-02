@@ -70,7 +70,7 @@ app with ours.
 | 4c | Backplate driver | **Works on the Nest**: temperature, humidity, occupancy and ring events in HA |
 | 4d | Screen UI + HA integration | **Works on the Nest** (first run 2026-12-01): home screen, weather, ring control of HA lights ([ui.md](docs/ui.md)) |
 | 4f | Ring speed + click sound, Settings + Wi-Fi setup page | Built and tested on the PC, in review; next on-device run |
-| 5 | Run our app at boot instead of the Nest's own | Next: today the app runs in test sessions, and a reboot brings the Nest's app back |
+| 5 | Run our app at boot instead of the Nest's own | Built, in review: install/uninstall from the PC, fallbacks to the stock app ([boot.md](docs/boot.md)) |
 | 4e | ESP32 smart base | Parked |
 
 Roadmap and decisions: [docs/PLAN.md](docs/PLAN.md).
@@ -103,6 +103,20 @@ Roadmap and decisions: [docs/PLAN.md](docs/PLAN.md).
 
 You can try the whole UI on the PC without a Nest: `--backend sim --display sim`, or
 `--screenshots DIR` to render every screen to PNG.
+
+## Running it at boot
+
+`scripts/install.sh` makes nest-ha the app the Nest boots into, in place of its own app. It
+adds one guarded line to the boot script, and the rest lives in `/media/data/nest-ha`.
+`scripts/uninstall.sh` undoes it exactly, and `--dry-run` shows the changes first.
+
+You can always get back to the Nest's own app:
+- **Settings › Nest app** on the Nest.
+- **Hold the ring while the Nest boots.**
+- **On its own:** if nest-ha keeps failing, the Nest boots its own app.
+
+While nest-ha runs, the Nest's own thermostat app and its NoLongerEvil connection are off.
+Details: [docs/boot.md](docs/boot.md).
 
 ## Safety
 

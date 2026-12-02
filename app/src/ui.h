@@ -21,7 +21,8 @@ typedef enum { UI_HOME = 0, UI_BROWSE, UI_ADJUST, UI_ROOM, UI_CL_MODES,
                UI_SETTINGS, UI_SET_EDIT, UI_WIFI, UI_ABOUT } ui_mode;
 
 /* Actions the UI asks main() to carry out (ui_take_action). */
-typedef enum { UI_ACT_NONE = 0, UI_ACT_REBOOT } ui_action;
+/* UI_ACT_STOCK: "Nest app" in Settings: boot the stock Nest app from now on, then reboot. */
+typedef enum { UI_ACT_NONE = 0, UI_ACT_REBOOT, UI_ACT_STOCK } ui_action;
 
 /* display: "fb", "fb:/dev/fb0" or "sim". fahrenheit: show °F. Returns 0 on success. */
 int  ui_open(const char *display, int fahrenheit);

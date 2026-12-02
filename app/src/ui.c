@@ -715,9 +715,9 @@ static void draw_page(int idx)
 
 /* ---- settings ---- */
 
-enum { R_BACK = 0, R_WIFI, R_BRIGHT, R_CLICK, R_UNITS, R_CLOCK, R_RING, R_OFF, R_ABOUT, R_RESTART, R_COUNT };
+enum { R_BACK = 0, R_WIFI, R_BRIGHT, R_CLICK, R_UNITS, R_CLOCK, R_RING, R_OFF, R_ABOUT, R_STOCK, R_RESTART, R_COUNT };
 static const char *const ROW_NAMES[R_COUNT] = {
-    LV_SYMBOL_LEFT "  Back", "Wi-Fi", "Brightness", "Ring click", "Units", "Clock", "Ring speed", "Screen off", "About", "Restart"
+    LV_SYMBOL_LEFT "  Back", "Wi-Fi", "Brightness", "Ring click", "Units", "Clock", "Ring speed", "Screen off", "About", "Nest app", "Restart"
 };
 
 static void row_value(int r, char *buf, size_t cap)
@@ -745,6 +745,7 @@ static void row_value(int r, char *buf, size_t cap)
         else snprintf(buf, cap, "%d min", s->off_s / 60);
         break;
     case R_RESTART: snprintf(buf, cap, "%s", U.confirm_ms && now_ms() - U.confirm_ms < 4000 ? "Confirm?" : ""); break;
+    case R_STOCK:   snprintf(buf, cap, "%s", U.confirm_ms && now_ms() - U.confirm_ms < 4000 ? "Confirm?" : "Switch"); break;
     default: break;
     }
 }
@@ -800,7 +801,9 @@ static void draw_settings_list(void)
     }
     at(U.setv, &lv_font_montserrat_14, C_DIM, 0, 118,
        U.mode == UI_SET_EDIT ? "Turn to change, click to save" :
-       U.set_row == R_RESTART && U.confirm_ms && now_ms() - U.confirm_ms < 4000 ? "Click again to restart" : "");
+       U.set_row == R_RESTART && U.confirm_ms && now_ms() - U.confirm_ms < 4000 ? "Click again to restart" :
+       U.set_row == R_STOCK && U.confirm_ms && now_ms() - U.confirm_ms < 4000 ? "Click again: back to the Nest app" :
+       U.set_row == R_STOCK ? "Boot the original Nest app" : "");
 }
 
 /* The selected "< Back" button at the bottom of a page: click (or hold) goes back. */
@@ -924,8 +927,11 @@ static void settings_click(void)
     }
     case R_ABOUT:  U.mode = UI_ABOUT; break;
     case R_RESTART:
-        if (U.confirm_ms && now_ms() - U.confirm_ms < 4000) { U.action = UI_ACT_REBOOT; U.confirm_ms = 0; }
-        else U.confirm_ms = now_ms();
+    case R_STOCK:   /* both need a second click within 4 s */
+        if (U.confirm_ms && now_ms() - U.confirm_ms < 4000) {
+            U.action = U.set_row == R_STOCK ? UI_ACT_STOCK : UI_ACT_REBOOT;
+            U.confirm_ms = 0;
+        } else U.confirm_ms = now_ms();
         break;
     default: break;
     }
