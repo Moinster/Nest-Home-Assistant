@@ -164,6 +164,25 @@ actions:
                 {% set ns.l = ns.l + [{'id': e, 'name': state_attr(e, 'friendly_name') or e}] %}
                 {% endfor %}
                 {{ (ns.l + room_items) | to_json }}
+          # The ring rotation, in today's order: forecast, calendar, glance, the picked
+          # entities, then one stop per picked room. Home and Settings are implicit; the
+          # Nest skips screens with nothing to show. See docs/ui.md (ui/layout).
+          - action: mqtt.publish
+            data:
+              topic: "{{ base }}/layout"
+              retain: true
+              payload: >-
+                {% set ns = namespace(s=[{'type': 'forecast'}], rooms=[]) %}
+                {% if cals | count > 0 %}{% set ns.s = ns.s + [{'type': 'page', 'id': 'calendar'}] %}{% endif %}
+                {% if glance | count > 0 %}{% set ns.s = ns.s + [{'type': 'page', 'id': 'glance'}] %}{% endif %}
+                {% for e in ents %}{% set ns.s = ns.s + [{'type': 'entity', 'entity_id': e}] %}{% endfor %}
+                {% for r in room_items %}
+                  {% if r.room not in ns.rooms %}
+                    {% set ns.rooms = ns.rooms + [r.room] %}
+                    {% set ns.s = ns.s + [{'type': 'room', 'name': r.room}] %}
+                  {% endif %}
+                {% endfor %}
+                {{ {'version': 1, 'theme': none, 'screens': ns.s} | to_json }}
 
       # Command from the ring. Only picked entities and lights in picked rooms are accepted.
       - conditions:

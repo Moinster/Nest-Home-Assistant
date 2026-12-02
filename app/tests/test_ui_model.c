@@ -157,6 +157,34 @@ static void test_rooms(void)
     CHECK(ui_cmd_set_on(&m.e[2], 0, out, sizeof out) > 0 && strstr(out, "\"turn_off\""), "turn_off");
 }
 
+static void test_layout(void)
+{
+    static ui_model m;
+    unsigned v0;
+    const char *full = "{\"version\":1,\"theme\":null,\"screens\":["
+        "{\"type\":\"forecast\"},{\"type\":\"page\",\"id\":\"calendar\"},"
+        "{\"type\":\"entity\",\"entity_id\":\"light.kitchen\"},{\"type\":\"room\",\"name\":\"Great Room\"},"
+        "{\"type\":\"camera\",\"entity_id\":\"camera.door\"},{\"type\":\"entity\"},{\"id\":\"x\"}]}";
+    ui_model_init(&m);
+    CHECK(!m.layout.known, "no layout at start");
+    v0 = m.version;
+    CHECK(ui_model_set_layout(&m, S(full)) == 4 && m.layout.known && m.version != v0, "4 screens kept (%d)", m.layout.n);
+    CHECK(m.layout.s[0].type == SCR_FORECAST && m.layout.s[1].type == SCR_PAGE && !strcmp(m.layout.s[1].key, "calendar") &&
+          m.layout.s[2].type == SCR_ENTITY && !strcmp(m.layout.s[2].key, "light.kitchen") &&
+          m.layout.s[3].type == SCR_ROOM && !strcmp(m.layout.s[3].key, "Great Room"), "types and keys in order");
+    CHECK(!m.layout.theme[0], "theme null -> empty");
+    CHECK(ui_model_set_layout(&m, S("{\"version\":2,\"theme\":\"dark\",\"screens\":[{\"type\":\"forecast\",\"extra\":1}]}")) == 1 &&
+          !strcmp(m.layout.theme, "dark"), "newer version read as far as understood");
+    CHECK(ui_model_set_layout(&m, S("{\"version\":1,\"screens\":[]}")) == 0 && m.layout.known && m.layout.n == 0,
+          "empty screens: known, nothing but Home + Settings");
+    CHECK(ui_model_set_layout(&m, S("not json")) == -1 && m.layout.known, "bad JSON: old layout kept");
+    CHECK(ui_model_set_layout(&m, S("{\"version\":1}")) == -1, "no screens array: rejected");
+    CHECK(ui_model_set_layout(&m, S("[1,2]")) == -1, "array instead of object: rejected");
+    CHECK(ui_model_set_layout(&m, "", 0) == 0 && !m.layout.known, "cleared (empty retained) -> derived rotation");
+    CHECK(ui_model_set_layout(&m, S(full)) == 4 && ui_model_set_config(&m, S("[{\"id\":\"light.kitchen\"}]")) == 1 &&
+          m.layout.known && m.layout.n == 4, "entity list update keeps the layout");
+}
+
 int main(void)
 {
     test_json();
@@ -164,6 +192,7 @@ int main(void)
     test_weather();
     test_forecast_pages();
     test_rooms();
+    test_layout();
     printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

@@ -15,6 +15,11 @@
  *   <base>/ui/pages             HA -> Nest, retained: [{"id":"calendar","title":"Calendar",
  *                               "items":[{"label":"Dentist","value":"Today 3:00 PM"}, ...]}, ...]
  *                               (calendar events, "glance" sensor values; shown in this order)
+ *   <base>/ui/layout            HA -> Nest, retained: the ring rotation, in order:
+ *                               {"version":1,"theme":null,"screens":[{"type":"forecast"},
+ *                               {"type":"page","id":"calendar"},{"type":"entity","entity_id":"light.x"},
+ *                               {"type":"room","name":"Kitchen"}]}  (Home and Settings are implicit.)
+ *                               Without one, the rotation comes from entities + pages as before.
  *   <base>/ui/cmd               Nest -> HA: {"entity_id":"light.kitchen","action":"toggle"}
  *                                           {"entity_id":"light.kitchen","action":"set_level","level":60}
  */
@@ -79,6 +84,22 @@ typedef struct {
     ui_page_item it[UI_PAGE_ITEMS];
 } ui_page;
 
+/* The ring rotation sent by HA (ui/layout). Home and Settings are not listed: they are
+ * always there. Screens that point at nothing (unknown entity, empty page) are skipped. */
+#define UI_MAX_SCREENS 24
+#define UI_LAYOUT_VERSION 1
+typedef enum { SCR_FORECAST = 0, SCR_PAGE, SCR_ENTITY, SCR_ROOM } ui_screen_type;
+typedef struct {
+    ui_screen_type type;
+    char key[64];   /* page id, entity_id or room name; "" for forecast */
+} ui_screen;
+typedef struct {
+    int known;      /* a layout message was received: it replaces the derived rotation */
+    int n;
+    ui_screen s[UI_MAX_SCREENS];
+    char theme[24]; /* reserved (phase 3); "" when null/missing */
+} ui_layout;
+
 typedef struct {
     ui_entity e[UI_MAX_ENTITIES];
     int n;
@@ -86,6 +107,7 @@ typedef struct {
     ui_forecast fc;
     ui_page pages[UI_MAX_PAGES];
     int n_pages;
+    ui_layout layout;
     unsigned version; /* bumped on every change, so the UI knows to redraw */
 } ui_model;
 
@@ -100,6 +122,10 @@ int ui_model_set_weather(ui_model *m, const char *json, size_t len);
 /* Apply forecast / pages messages. Return 0 on success, -1 if malformed (old data kept). */
 int ui_model_set_forecast(ui_model *m, const char *json, size_t len);
 int ui_model_set_pages(ui_model *m, const char *json, size_t len);
+/* Apply a layout message. An empty payload (retained message cleared) drops the layout,
+ * so the rotation is derived from entities + pages again. Returns the number of screens
+ * kept (unknown types are ignored), or -1 if malformed (old layout kept). */
+int ui_model_set_layout(ui_model *m, const char *json, size_t len);
 /* Does the entity have an adjustable level (brightness / volume)? */
 int ui_entity_has_level(const ui_entity *e);
 /* Format commands; return length or -1. */

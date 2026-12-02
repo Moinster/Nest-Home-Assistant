@@ -251,6 +251,53 @@ int main(void)
         CHECK(*cmd() == 0, "settings send nothing to HA");
     }
 
+    /* Layout from HA (ui/layout): it sets the rotation; Home + Settings always stay. */
+    {
+        static const char lay[] = "{\"version\":1,\"screens\":[{\"type\":\"entity\",\"entity_id\":\"switch.fan\"},"
+            "{\"type\":\"page\",\"id\":\"glance\"},{\"type\":\"entity\",\"entity_id\":\"light.kitchen\"},"
+            "{\"type\":\"entity\",\"entity_id\":\"light.gone\"},{\"type\":\"room\",\"name\":\"Nowhere\"},"
+            "{\"type\":\"page\",\"id\":\"calendar\"}]}";
+        static const char lay2[] = "{\"version\":1,\"screens\":[{\"type\":\"entity\",\"entity_id\":\"light.kitchen\"},"
+            "{\"type\":\"entity\",\"entity_id\":\"switch.fan\"}]}";
+        static const char lay3[] = "{\"version\":1,\"screens\":[{\"type\":\"entity\",\"entity_id\":\"switch.fan\"}]}";
+        static const char none[] = "{\"version\":1,\"screens\":[]}";
+        in(EV_LONG_PRESS, 0);                                     /* home */
+        CHECK(ui_get_mode() == UI_HOME, "home before the layout tests");
+        ui_model_set_layout(&m, lay, strlen(lay));
+        ui_service();
+        in(EV_ROTATE, -1);
+        CHECK(ui_get_mode() == UI_BROWSE && ui_get_sel() == 3,
+              "layout: fan, glance, kitchen + Settings (unknown entity/room, empty page skipped) (sel %d)", ui_get_sel());
+        in(EV_ROTATE, 1);
+        in(EV_ROTATE, 1);                                         /* home, then the first layout screen */
+        in(EV_CLICK, 0);
+        in(EV_ROTATE, 1);
+        CHECK(!strcmp(cmd(), "{\"entity_id\":\"switch.fan\",\"action\":\"turn_on\"}"), "first screen is the fan");
+        in(EV_CLICK, 0);
+        in(EV_ROTATE, 1);
+        in(EV_ROTATE, 1);
+        CHECK(ui_get_mode() == UI_BROWSE && ui_get_sel() == 2, "on the kitchen light (sel %d)", ui_get_sel());
+        ui_model_set_layout(&m, lay2, strlen(lay2));               /* live: kitchen moves to the front */
+        ui_service();
+        CHECK(ui_get_mode() == UI_BROWSE && ui_get_sel() == 0, "new layout: stays on the kitchen light (sel %d)", ui_get_sel());
+        ui_model_set_layout(&m, lay3, strlen(lay3));               /* kitchen no longer listed */
+        ui_service();
+        CHECK(ui_get_mode() == UI_HOME, "screen removed by the layout: back home");
+        ui_model_set_layout(&m, none, strlen(none));
+        ui_service();
+        in(EV_ROTATE, 1);
+        CHECK(ui_get_mode() == UI_BROWSE && ui_get_sel() == 0, "empty layout: Settings is the only stop");
+        in(EV_CLICK, 0);
+        CHECK(ui_get_mode() == UI_SETTINGS, "and it opens Settings");
+        in(EV_LONG_PRESS, 0);
+        in(EV_LONG_PRESS, 0);
+        ui_model_set_layout(&m, "", 0);                            /* cleared: derived rotation again */
+        ui_service();
+        in(EV_ROTATE, -1);
+        CHECK(ui_get_mode() == UI_BROWSE && ui_get_sel() == 5, "no layout: forecast, glance, 3 devices + Settings (sel %d)", ui_get_sel());
+        while (*cmd()) ;
+    }
+
     ui_close();
     printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
