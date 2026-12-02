@@ -50,7 +50,7 @@ STATE=$(remote sh -s <<EOF | tr -d '\r'
 test -x /nestlabs/sbin/nlclient && echo nlclient=yes || echo nlclient=no
 grep -q '^\${INITDIR}/monit start' /etc/init.d/rcS && echo monitline=yes || echo monitline=no
 grep -q '$MARK\$' /etc/init.d/rcS && echo hook=yes || echo hook=no
-grep -qxF '$HOOK_LINE' /etc/init.d/rcS && echo hookcur=yes || echo hookcur=no
+awk -v l='$HOOK_LINE' '\$0 == l { f = 1 } END { exit !f }' /etc/init.d/rcS && echo hookcur=yes || echo hookcur=no
 test -e $NH/backup/rcS.orig && echo backup=yes || echo backup=no
 test -e $NH/boot-stock && echo bootstock=yes || echo bootstock=no
 df /media/data | awk 'NR==2 {print "free=" \$4}'
@@ -102,11 +102,12 @@ chmod 755 nest-ha nest-ha-boot
 chmod 644 nest-ha.monitrc
 chmod 600 nest-ha.env
 [ -e backup/rcS.orig ] || cp -p /etc/init.d/rcS backup/rcS.orig
-if ! grep -qxF '$HOOK_LINE' /etc/init.d/rcS; then
+# (The Nest's BusyBox 1.19 grep has no -x or -c: awk does the exact match and the count.)
+if ! awk -v l='$HOOK_LINE' '\$0 == l { f = 1 } END { exit !f }' /etc/init.d/rcS; then
     grep -v '$MARK\$' /etc/init.d/rcS |
         awk -v hook='$HOOK_LINE' '/^\\\$\\{INITDIR\\}\/monit start/ { print hook } { print }' > /etc/init.d/rcS.nest-ha
     sh -n /etc/init.d/rcS.nest-ha
-    [ "\$(grep -c '$MARK\$' /etc/init.d/rcS.nest-ha)" = 1 ]
+    [ "\$(awk '/$MARK\$/ { n++ } END { print n + 0 }' /etc/init.d/rcS.nest-ha)" = 1 ]
     chmod 755 /etc/init.d/rcS.nest-ha
     mv -f /etc/init.d/rcS.nest-ha /etc/init.d/rcS
 fi
