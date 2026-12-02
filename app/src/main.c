@@ -290,6 +290,13 @@ static int screenshots(const char *dir)
         ui_force(UI_SET_EDIT, last); ui_force_setting_row(1); rc |= shot(dir, "28-settings-brightness");
         ui_force(UI_WIFI, last); rc |= shot(dir, "29-settings-wifi");
         ui_force(UI_ABOUT, last); rc |= shot(dir, "30-settings-about");
+        {   /* first click on Restart: the confirmation */
+            input_event ev;
+            ui_force(UI_SETTINGS, last); ui_force_setting_row(9);
+            ev.type = EV_CLICK; ev.value = 0;
+            ui_on_input(&ev);
+            rc |= shot(dir, "33-settings-restart");
+        }
         websetup_close();
     }
     {

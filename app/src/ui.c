@@ -56,6 +56,7 @@ static struct {
     void (*set_changed)(const settings *s);
     int set_row, wifi_pin;
     long wifi_drawn_ms, confirm_ms;
+    char wifi_sig[200];       /* what the Wi-Fi page shows; redrawn only when it changes */
     ui_action action;
 } U;
 
@@ -567,7 +568,7 @@ static void row_value(int r, char *buf, size_t cap)
         if (s->off_s >= 24 * 3600) snprintf(buf, cap, "Never");
         else snprintf(buf, cap, "%d min", s->off_s / 60);
         break;
-    case R_RESTART: snprintf(buf, cap, "%s", U.confirm_ms && now_ms() - U.confirm_ms < 4000 ? "Click again" : ""); break;
+    case R_RESTART: snprintf(buf, cap, "%s", U.confirm_ms && now_ms() - U.confirm_ms < 4000 ? "Confirm?" : ""); break;
     default: break;
     }
 }
@@ -616,13 +617,14 @@ static void draw_settings_list(void)
         lv_obj_set_width(l, 130);
         lv_obj_align(l, LV_ALIGN_CENTER, -50, y);
         v = at(U.setv, &lv_font_montserrat_20, sel && U.mode == UI_SET_EDIT ? C_LIGHT : sel ? C_TEXT : C_DIM, 0, y, val);
-        lv_label_set_long_mode(v, LV_LABEL_LONG_DOT);
+        if (sel) scroll_label(v); else lv_label_set_long_mode(v, LV_LABEL_LONG_DOT);
         lv_obj_set_style_text_align(v, LV_TEXT_ALIGN_RIGHT, 0);
         lv_obj_set_size(v, 100, lv_font_get_line_height(&lv_font_montserrat_20));
         lv_obj_align(v, LV_ALIGN_CENTER, 65, y);
     }
     at(U.setv, &lv_font_montserrat_14, C_DIM, 0, 118,
-       U.mode == UI_SET_EDIT ? "Turn to change, click to save" : "");
+       U.mode == UI_SET_EDIT ? "Turn to change, click to save" :
+       U.set_row == R_RESTART && U.confirm_ms && now_ms() - U.confirm_ms < 4000 ? "Click again to restart" : "");
 }
 
 /* The selected "< Back" button at the bottom of a page: click (or hold) goes back. */
@@ -638,6 +640,25 @@ static void back_button(lv_obj_t *parent, int y)
     at(parent, &lv_font_montserrat_20, C_TEXT, 0, y, LV_SYMBOL_LEFT "  Back");
 }
 
+/* A centred line that scrolls when it is wider than w (long network names, messages). */
+static void at_scroll(lv_obj_t *parent, const lv_font_t *f, lv_color_t col, int y, int w, const char *txt)
+{
+    lv_obj_t *l = at(parent, f, col, 0, y, txt);
+    scroll_label(l);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_size(l, w, lv_font_get_line_height(f));
+    lv_obj_align(l, LV_ALIGN_CENTER, 0, y);
+}
+
+static void wifi_signature(char *out, size_t cap)
+{
+    net_status st;
+    net_get_status(&st);
+    /* Strength in 10 % steps, so a flickering signal doesn't restart scrolling text. */
+    snprintf(out, cap, "%d|%s|%d|%s|%d|%d|%s", st.connected, st.ssid, st.strength / 10, st.ip,
+             websetup_port(), U.wifi_pin, websetup_message());
+}
+
 static void draw_wifi(void)
 {
     net_status st;
@@ -648,7 +669,7 @@ static void draw_wifi(void)
     at(U.setv, &lv_font_montserrat_20, C_TEXT, 0, -122, "Wi-Fi");
     if (st.connected && st.strength >= 0) snprintf(buf, sizeof buf, "%s  %d%%", st.ssid, st.strength);
     else snprintf(buf, sizeof buf, "%s", st.connected ? st.ssid : "Not connected");
-    at(U.setv, &lv_font_montserrat_14, C_DIM, 0, -100, buf);
+    at_scroll(U.setv, &lv_font_montserrat_14, C_DIM, -100, 200, buf);
     if (st.ip[0] && websetup_port() > 0 && U.wifi_pin >= 0) {
         snprintf(buf, sizeof buf, "http://%s:%d/", st.ip, websetup_port());
         qr = lv_qrcode_create(U.setv, 100, lv_color_hex(0x000000), lv_color_hex(0xffffff));
@@ -662,8 +683,9 @@ static void draw_wifi(void)
     } else {
         at(U.setv, &lv_font_montserrat_14, C_DIM, 0, -20, "Setup page unavailable");
     }
+    wifi_signature(U.wifi_sig, sizeof U.wifi_sig);
     snprintf(buf, sizeof buf, "%s", websetup_message()[0] ? websetup_message() : "Scan, then enter the PIN");
-    at(U.setv, &lv_font_montserrat_14, C_DIM, 0, 88, buf);
+    at_scroll(U.setv, &lv_font_montserrat_14, C_DIM, 88, 240, buf);
     back_button(U.setv, 120);
     U.wifi_drawn_ms = now_ms();
 }
@@ -684,7 +706,7 @@ static void draw_about(void)
     snprintf(buf, sizeof buf, "IP %s", st.ip[0] ? st.ip : "--");
     at(U.setv, &lv_font_montserrat_20, C_DIM, 0, -28, buf);
     snprintf(buf, sizeof buf, "Wi-Fi %s", st.connected ? st.ssid : "off");
-    at(U.setv, &lv_font_montserrat_20, C_DIM, 0, 4, buf);
+    at_scroll(U.setv, &lv_font_montserrat_20, C_DIM, 4, 240, buf);
     snprintf(buf, sizeof buf, "Up %ldd %ldh %ldm", up / 86400, up / 3600 % 24, up / 60 % 60);
     at(U.setv, &lv_font_montserrat_20, C_DIM, 0, 36, buf);
     back_button(U.setv, 100);
@@ -1169,7 +1191,16 @@ void ui_service(void)
         if (U.adj_dirty && now - U.adj_last_send_ms >= LEVEL_SEND_MS) send_level();
         if (idle > ADJUST_IDLE_MS) dial_close();
     }
-    if (U.mode == UI_WIFI && now - U.wifi_drawn_ms > 3000) draw_wifi();   /* status / message */
+    if (U.mode == UI_WIFI && now - U.wifi_drawn_ms > 3000) {             /* status / message */
+        char sig[sizeof U.wifi_sig];
+        wifi_signature(sig, sizeof sig);
+        if (strcmp(sig, U.wifi_sig)) draw_wifi();
+        else U.wifi_drawn_ms = now;
+    }
+    if (U.confirm_ms && now - U.confirm_ms >= 4000) {       /* Restart not confirmed in time */
+        U.confirm_ms = 0;
+        if (U.mode == UI_SETTINGS) draw_settings();
+    }
     if (U.mode != UI_HOME && idle > (U.mode == UI_WIFI ? IDLE_WIFI_MS : IDLE_HOME_MS)) show(UI_HOME);
     if (U.mode == UI_WIFI) { /* keep the screen lit while setting up Wi-Fi */ }
     else if (idle > IDLE_OFF_MS) disp_backlight(0);
