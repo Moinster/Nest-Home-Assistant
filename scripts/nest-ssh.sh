@@ -12,7 +12,8 @@ if [ -z "${SSH:-}" ]; then
 fi
 NH=/media/data/nest-ha
 MARK='# nest-ha'
-HOOK_LINE="[ -x $NH/nest-ha-boot ] && $NH/nest-ha-boot hook $MARK"
+# /media/data is noexec: run the script through sh (a direct exec fails, and boot stays stock).
+HOOK_LINE="[ -f $NH/nest-ha-boot ] && sh $NH/nest-ha-boot hook $MARK"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }

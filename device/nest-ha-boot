@@ -3,7 +3,9 @@
 #
 # Installed in /media/data/nest-ha/ by scripts/install.sh, which also adds one line to
 # /etc/init.d/rcS, just before monit starts:
-#     [ -x /media/data/nest-ha/nest-ha-boot ] && /media/data/nest-ha/nest-ha-boot hook # nest-ha
+#     [ -f /media/data/nest-ha/nest-ha-boot ] && sh /media/data/nest-ha/nest-ha-boot hook # nest-ha
+# /media/data is mounted noexec: this script is run with sh, and the app is copied to
+# /media/scratch/nest-ha/ (exec allowed) at each nest-ha boot and run from there.
 #
 #   hook      (rcS, before monit) decide this boot: nest-ha or the stock nlclient.
 #             For nest-ha, bind-mount our monit rule over /etc/monit.d/nlclient.monitrc,
@@ -24,6 +26,7 @@
 # The hardware watchdog is fed by watchdogd, which runs on every boot.
 
 NH=${NH_DIR:-/media/data/nest-ha}
+RUN=${NH_RUN_DIR:-/media/scratch/nest-ha}
 MONIT_RULE=${NH_MONIT_RULE:-/etc/monit.d/nlclient.monitrc}
 MOUNT=${NH_MOUNT:-mount}
 REBOOT=${NH_REBOOT:-/sbin/reboot}
@@ -38,14 +41,18 @@ log() { $LOGGER -t nest-ha-boot "$*" 2>/dev/null; echo "nest-ha-boot: $*"; }
 stock() { log "stock Nest app this boot: $*"; exit 0; }
 
 hook() {
-    [ -x "$NH/nest-ha" ] || stock "no $NH/nest-ha"
+    [ -f "$NH/nest-ha" ] || stock "no $NH/nest-ha"
     [ -f "$NH/nest-ha.monitrc" ] || stock "no monit rule"
     [ -e "$NH/boot-stock" ] && stock "boot-stock is set ($(cat "$NH/boot-stock" 2>/dev/null))"
     if [ -e "$NH/stock-once" ]; then
         rm -f "$NH/stock-once"
         stock "fallback from the last boot"
     fi
-    if "$NH/nest-ha" --boot-check-click >/dev/null 2>&1; then
+    # Run copy on /media/scratch (/media/data is noexec), checked against the original.
+    mkdir -p "$RUN" && cp "$NH/nest-ha" "$RUN/nest-ha.new" && chmod 755 "$RUN/nest-ha.new" &&
+        mv -f "$RUN/nest-ha.new" "$RUN/nest-ha" || stock "can't copy the app to $RUN"
+    [ "$(md5sum < "$NH/nest-ha")" = "$(md5sum < "$RUN/nest-ha")" ] || stock "copy in $RUN is corrupt"
+    if "$RUN/nest-ha" --boot-check-click >/dev/null 2>&1; then
         stock "the ring was held during boot"
     fi
     tries=$(cat "$NH/boot-tries" 2>/dev/null)
@@ -71,7 +78,7 @@ start() {
     fi
     : > "$LOGFILE"
     # shellcheck disable=SC2086
-    nohup "$NH/nest-ha" --backend nest --backplate /dev/ttyO2 --display fb \
+    nohup "$RUN/nest-ha" --backend nest --backplate /dev/ttyO2 --display fb \
         --node-id "${NEST_HA_NODE_ID:-nest_ha}" --name "${NEST_HA_NAME:-Nest HA Hub (app)}" \
         --interval 30 ${NEST_HA_ARGS} >> "$LOGFILE" 2>&1 < /dev/null &
     echo $! > "$PIDFILE"

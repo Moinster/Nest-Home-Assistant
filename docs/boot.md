@@ -13,8 +13,13 @@ rule `/etc/monit.d/nlclient.monitrc`. That rule also says "after 5 restarts run
 The install adds **one line** to `rcS`, just before monit starts:
 
 ```sh
-[ -x /media/data/nest-ha/nest-ha-boot ] && /media/data/nest-ha/nest-ha-boot hook # nest-ha
+[ -f /media/data/nest-ha/nest-ha-boot ] && sh /media/data/nest-ha/nest-ha-boot hook # nest-ha
 ```
+
+`/media/data` is mounted **noexec**, so the script runs through `sh`. At each nest-ha boot
+the hook copies the app to `/media/scratch/nest-ha/`, which allows exec, and checks the copy
+against its md5. The copy runs from there; the original stays in `/media/data`. On a stock
+boot nlclient clears `/media/scratch` as usual.
 
 At every boot, `nest-ha-boot hook` decides:
 
@@ -65,6 +70,7 @@ What install puts on the Nest:
 | `/media/data/nest-ha/nest-ha.monitrc` | the monit rule (`device/nest-ha.monitrc`) |
 | `/media/data/nest-ha/nest-ha.env` | MQTT broker address, user, password (mode 600) |
 | `/media/data/nest-ha/backup/rcS.orig` | the original `/etc/init.d/rcS` (first install only) |
+| `/media/scratch/nest-ha/nest-ha` | the run copy, made at each nest-ha boot (not by install) |
 | `/etc/init.d/rcS` | the one line above |
 
 Every copy is checked (md5) before anything is switched over. The new `rcS` is checked
