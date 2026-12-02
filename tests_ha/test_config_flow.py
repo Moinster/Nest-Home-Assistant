@@ -61,9 +61,22 @@ async def test_options_flow(hass: HomeAssistant, mqtt_mock) -> None:
     picks["glance_entities"] = ["sensor.s1"]
     result = await hass.config_entries.options.async_configure(result["flow_id"], picks)
     assert result["step_id"] == "order"
-    # Move the lamp to the front; leave the forecast out (it is put back at the end).
+    assert result["description_placeholders"]["order"].splitlines() == [
+        "1. Forecast", "2. Calendar", "3. Glance", "4. Lamp", "5. switch.b"]
+    # Move the lamp to the front: the page comes back with the new order.
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"screen_order": ["light.a", "page:glance", "switch.b", "page:calendar"]})
+        result["flow_id"], {"move": "light.a", "position": 1})
+    assert result["step_id"] == "order"
+    assert result["description_placeholders"]["order"].splitlines()[0] == "1. Lamp"
+    # Forecast to the end (the field only allows 1..number of screens).
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"move": "forecast", "position": 5})
+    assert result["description_placeholders"]["order"].splitlines()[-1] == "5. Forecast"
+    # Glance second.
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"move": "page:glance", "position": 2})
+    # Submit with no screen picked: done, on to the theme.
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
     assert result["step_id"] == "theme"
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"theme": "midnight", "accent": "custom", "accent_hex": "nope"})
@@ -73,5 +86,12 @@ async def test_options_flow(hass: HomeAssistant, mqtt_mock) -> None:
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options["theme"] == "midnight" and entry.options["accent"] == "custom"
     assert entry.options["accent_hex"] == "#00aa88"
-    assert entry.options["screen_order"] == ["light.a", "page:glance", "switch.b", "page:calendar", "forecast"]
+    assert entry.options["screen_order"] == ["light.a", "page:glance", "page:calendar", "switch.b", "forecast"]
     assert entry.options["entities"] == ["light.a", "switch.b"]
+
+    # Reopen: the saved order is kept; "reset" goes back to the default order.
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], dict(picks))
+    assert result["description_placeholders"]["order"].splitlines()[0] == "1. Lamp"
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"reset_order": True})
+    assert result["description_placeholders"]["order"].splitlines()[0] == "1. Forecast"

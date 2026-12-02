@@ -19,8 +19,12 @@ from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers.selector import (
     AreaSelector,
     AreaSelectorConfig,
+    BooleanSelector,
     EntitySelector,
     EntitySelectorConfig,
+    NumberSelector,
+    NumberSelectorConfig,
+    NumberSelectorMode,
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
@@ -55,9 +59,14 @@ from .const import (
     TOKEN_GLANCE,
     TOPIC_PREFIX,
 )
-from .payloads import resolve_order, valid_hex
+from .payloads import default_order, move_screen, resolve_order, valid_hex
 
 NODE_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+# Fields of the screen-order page (not stored).
+CONF_MOVE = "move"
+CONF_POSITION = "position"
+CONF_RESET = "reset_order"
 
 
 def _title(node_id: str) -> str:
@@ -118,6 +127,7 @@ class NestHubOptionsFlow(OptionsFlow):
 
     def __init__(self) -> None:
         self._picks: dict[str, Any] = {}
+        self._order: list[str] | None = None
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         opts = self.config_entry.options
@@ -140,22 +150,36 @@ class NestHubOptionsFlow(OptionsFlow):
         return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
 
     async def async_step_order(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Screen order: the page lists the current order; pick a screen and its new position
+        to move it (the page comes back), or submit without one to go on."""
         p = self._picks
         entities = list(p.get(CONF_ENTITIES, []))
         rooms = list(p.get(CONF_ROOMS, []))
         has_cal, has_glance = bool(p.get(CONF_CALENDARS)), bool(p.get(CONF_GLANCE))
+        if self._order is None:
+            self._order = resolve_order(self.config_entry.options.get(CONF_ORDER), entities, rooms,
+                                        has_cal, has_glance)
         if user_input is not None:
-            # Screens left out of the list are put back at the end: this page orders, it doesn't hide.
-            order = resolve_order(list(user_input.get(CONF_ORDER, [])), entities, rooms, has_cal, has_glance)
-            self._picks = {**p, CONF_ORDER: order}
-            return await self.async_step_theme()
-        order = resolve_order(self.config_entry.options.get(CONF_ORDER), entities, rooms, has_cal, has_glance)
+            if user_input.get(CONF_RESET):
+                self._order = default_order(entities, rooms, has_cal, has_glance)
+            elif user_input.get(CONF_MOVE):
+                self._order = move_screen(self._order, user_input[CONF_MOVE],
+                                          int(user_input.get(CONF_POSITION) or 1))
+            else:
+                self._picks = {**p, CONF_ORDER: list(self._order)}
+                return await self.async_step_theme()
+        order = self._order
         schema = vol.Schema({
-            vol.Optional(CONF_ORDER, default=order): SelectSelector(SelectSelectorConfig(
-                options=[SelectOptionDict(value=t, label=self._label(t)) for t in order],
-                multiple=True, mode=SelectSelectorMode.DROPDOWN)),
+            vol.Optional(CONF_MOVE): SelectSelector(SelectSelectorConfig(
+                options=[SelectOptionDict(value=t, label=f"{i}. {self._label(t)}") for i, t in enumerate(order, 1)],
+                mode=SelectSelectorMode.DROPDOWN)),
+            vol.Optional(CONF_POSITION): NumberSelector(NumberSelectorConfig(
+                min=1, max=max(1, len(order)), step=1, mode=NumberSelectorMode.BOX)),
+            vol.Optional(CONF_RESET, default=False): BooleanSelector(),
         })
-        return self.async_show_form(step_id="order", data_schema=schema)
+        listing = "\n".join(f"{i}. {self._label(t)}" for i, t in enumerate(order, 1))
+        return self.async_show_form(step_id="order", data_schema=schema,
+                                    description_placeholders={"order": listing})
 
     async def async_step_theme(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Screen colours: a preset theme and an accent (the theme's own, a preset or custom)."""
