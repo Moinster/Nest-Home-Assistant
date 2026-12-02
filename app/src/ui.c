@@ -31,6 +31,7 @@ static struct {
     int open, fahrenheit;
     ui_mode mode;
     int sel;
+    char sel_key[96];         /* what the selected slot shows (slot_key), to follow it */
     const ui_model *model;
     unsigned model_ver;
     sensor_state sensors;
@@ -64,11 +65,13 @@ static void send_level(void);
 static void scroll_label(lv_obj_t *l);
 static void set_text_keep(lv_obj_t *l, const char *txt);
 
-/* The ring steps through "slots": forecast, info pages, then the HA entities.
+/* The ring steps through "slots". With a layout from HA (ui/layout) they follow it;
+ * without one they are derived: forecast, info pages, then the HA entities (rooms at
+ * their first light). Settings is always last, Home sits before the first slot.
  * Slots without data are skipped. */
 typedef enum { SL_FORECAST = 0, SL_PAGE, SL_ENTITY, SL_ROOM, SL_SETTINGS } slot_kind;
 typedef struct { slot_kind k; int i; } slot_t;
-#define MAX_SLOTS (2 + UI_MAX_PAGES + UI_MAX_ENTITIES)
+#define MAX_SLOTS (2 + UI_MAX_SCREENS + UI_MAX_PAGES + UI_MAX_ENTITIES)
 
 static int build_slots(slot_t *out)
 {
@@ -76,6 +79,35 @@ static int build_slots(slot_t *out)
     if (!U.model) {
         if (U.set) { out[0].k = SL_SETTINGS; out[0].i = 0; return 1; }
         return 0;
+    }
+    if (U.model->layout.known) {
+        const ui_layout *L = &U.model->layout;
+        int j;
+        for (j = 0; j < L->n; j++) {
+            const ui_screen *sc = &L->s[j];
+            int at = -1;
+            slot_kind k = SL_ENTITY;
+            switch (sc->type) {
+            case SCR_FORECAST:
+                if (U.model->fc.known && U.model->fc.n_days > 0) { k = SL_FORECAST; at = 0; }
+                break;
+            case SCR_PAGE:
+                for (i = 0; i < U.model->n_pages && at < 0; i++)
+                    if (!strcmp(U.model->pages[i].id, sc->key) && U.model->pages[i].n > 0) { k = SL_PAGE; at = i; }
+                break;
+            case SCR_ENTITY:
+                for (i = 0; i < U.model->n && at < 0; i++)
+                    if (!strcmp(U.model->e[i].id, sc->key)) { k = SL_ENTITY; at = i; }
+                break;
+            case SCR_ROOM:     /* the room's first light stands for it */
+                for (i = 0; i < U.model->n && at < 0; i++)
+                    if (!strcmp(U.model->e[i].room, sc->key)) { k = SL_ROOM; at = i; }
+                break;
+            }
+            if (at >= 0) { out[n].k = k; out[n].i = at; n++; }
+        }
+        if (U.set) { out[n].k = SL_SETTINGS; out[n].i = 0; n++; }
+        return n;
     }
     if (U.model->fc.known && U.model->fc.n_days > 0) { out[n].k = SL_FORECAST; out[n].i = 0; n++; }
     for (i = 0; i < U.model->n_pages; i++)
@@ -103,6 +135,18 @@ static slot_t slot_at(int sel)
     slot_t s[MAX_SLOTS], none = { SL_ENTITY, -1 };
     int n = build_slots(s);
     return sel >= 0 && sel < n ? s[sel] : none;
+}
+
+/* What a slot shows, independent of its position: kind + entity id / room / page id. */
+static void slot_key(slot_t s, char *out, size_t cap)
+{
+    const char *k = "";
+    if (U.model && s.i >= 0) {
+        if (s.k == SL_ENTITY) k = U.model->e[s.i].id;
+        else if (s.k == SL_ROOM) k = U.model->e[s.i].room;
+        else if (s.k == SL_PAGE) k = U.model->pages[s.i].id;
+    }
+    snprintf(out, cap, "%d:%s", (int)s.k, k);
 }
 
 /* The entity under the selection, or NULL if the selection is not an entity. */
@@ -923,6 +967,7 @@ static void room_input(const input_event *ev)
 static void draw_slot(void)
 {
     slot_t s = slot_at(U.sel);
+    slot_key(s, U.sel_key, sizeof U.sel_key);
     lv_obj_add_flag(U.ent, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(U.fcv, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(U.pgv, LV_OBJ_FLAG_HIDDEN);
@@ -1100,7 +1145,14 @@ void ui_service(void)
     if (U.model && U.model->version != U.model_ver) {
         U.model_ver = U.model->version;
         if (U.mode != UI_HOME) {
-            if (slot_count() == 0) show(UI_HOME);
+            /* The rotation may have changed (new layout, entities, pages): stay on the
+             * same screen wherever it moved to, or go home if it is gone. */
+            slot_t s[MAX_SLOTS];
+            char key[96];
+            int n = build_slots(s), i, found = -1;
+            for (i = 0; i < n && found < 0; i++) { slot_key(s[i], key, sizeof key); if (!strcmp(key, U.sel_key)) found = i; }
+            if (found >= 0) U.sel = found;
+            if (n == 0 || found < 0) show(UI_HOME);
             else if (U.mode == UI_BROWSE || U.mode == UI_ROOM) show(U.mode);
             else if (U.mode == UI_ADJUST && !U.adj_dirty && idle > 1500) {
                 /* Nothing pending: follow what HA reports (e.g. the restored brightness). */

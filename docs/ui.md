@@ -116,10 +116,43 @@ container's UTC time.)
 | `<base>/ui/weather` | HA → Nest, retained | `{"condition":"cloudy","temperature":43,"unit":"F","high":47,"low":36,"night":false}`. HA condition names; high/low may be null. |
 | `<base>/ui/forecast` | HA → Nest, retained | `{"unit":"F","days":[{"day":"Tue","cond":"rainy","hi":47,"lo":36,"rain":60}],"hours":[{"time":"4 PM","cond":"cloudy","temp":44}]}`. Up to 5 days and 4 hours; `rain` may be null. |
 | `<base>/ui/pages` | HA → Nest, retained | `[{"id":"calendar","title":"Calendar","items":[{"label":"Dentist","value":"Today 3:30 PM"}]},{"id":"glance","title":"Glance","items":[...]}]`. Up to 3 pages of 5 items, shown in this order; empty pages are skipped. |
+| `<base>/ui/layout` | HA → Nest, retained | The ring rotation, see [Layout](#layout) below. Optional: without it the rotation is derived from `entities` and `pages`. |
 | `<base>/ui/cmd` | Nest → HA | `{"entity_id":"light.kitchen","action":"toggle"}`, `{"entity_id":"light.kitchen","action":"set_level","level":60}`, `{"entity_id":"scene.movie","action":"activate"}`, `{"entity_id":"light.k1","action":"turn_on"}` / `turn_off` (the dial and a room's All lights) |
 
 Supported domains: `light` (toggle, brightness), `switch`/`fan`/`input_boolean` (toggle),
 `media_player` (play/pause, volume), `scene`/`script` (activate).
+
+### Layout
+
+`<base>/ui/layout` (retained) lists the screens the ring steps through, in order:
+
+```json
+{"version": 1, "theme": null, "screens": [
+  {"type": "forecast"},
+  {"type": "page", "id": "calendar"},
+  {"type": "page", "id": "glance"},
+  {"type": "entity", "entity_id": "light.great_room_lights"},
+  {"type": "room", "name": "Kitchen"}
+]}
+```
+
+| Screen `type` | Key | Shows |
+|---|---|---|
+| `forecast` | — | the forecast screen (from `ui/forecast`) |
+| `page` | `id` | the `ui/pages` page with that id (`calendar`, `glance`) |
+| `entity` | `entity_id` | one device; it must also be in `ui/entities` (that is where its name and type come from, and HA only accepts commands for listed entities) |
+| `room` | `name` | a Room stop for the `ui/entities` entries whose `"room"` is this name |
+
+Rules:
+- **Home and Settings are always there:** Home sits before the first screen and Settings is the last stop. Neither is listed in the layout. `"screens": []` leaves only those two.
+- **Empty screens are skipped:** a screen with nothing to show, such as an entity that isn't in `ui/entities`, an empty page or a missing forecast, is skipped until its data arrives. Unknown `type`s, or screens without their key, are ignored, so newer layouts still work on older Nests.
+- **Live changes:** a new layout takes effect at once, with no restart. The Nest stays on the screen it was showing, wherever that moved to. If that screen is gone, it goes Home.
+- **Bad or cleared layouts:** malformed JSON is ignored and the previous layout is kept. An empty retained message clears the layout. With no layout at all, the Nest uses the old derived rotation: forecast, pages, then the entities, with rooms at their first light. That way older blueprints keep working.
+- **Versioning:** `version` is 1. Fields a Nest doesn't know are ignored. `theme` is reserved for later and is null for now.
+- **Size:** at most 24 screens.
+
+The blueprint publishes today's order on every announce: forecast, calendar, glance,
+the picked entities, then the picked rooms.
 
 ## Home Assistant side: blueprint
 

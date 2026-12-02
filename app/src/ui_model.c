@@ -173,6 +173,39 @@ int ui_model_set_pages(ui_model *m, const char *json, size_t len)
     return 0;
 }
 
+int ui_model_set_layout(ui_model *m, const char *json, size_t len)
+{
+    ui_layout l;
+    const char *arr, *el;
+    size_t alen, ellen, pos = 0, k = 0;
+    memset(&l, 0, sizeof l);
+    while (k < len && (json[k] == ' ' || json[k] == '\n' || json[k] == '\r' || json[k] == '\t')) k++;
+    if (k >= len) {                                   /* cleared: back to the derived rotation */
+        memset(&m->layout, 0, sizeof m->layout);
+        m->version++;
+        return 0;
+    }
+    if (json[k] != '{' || json_find(json, len, "screens", &arr, &alen) != 'a') return -1;
+    /* "version" is informational: a newer schema is read as far as we understand it. */
+    if (json_get_str(json, len, "theme", l.theme, sizeof l.theme) != 0) l.theme[0] = 0;
+    while (l.n < UI_MAX_SCREENS && json_array_next(arr, alen, &pos, &el, &ellen)) {
+        ui_screen *s = &l.s[l.n];
+        char type[16];
+        if (json_get_str(el, ellen, "type", type, sizeof type) != 0) continue;
+        if (!strcmp(type, "forecast")) s->type = SCR_FORECAST;
+        else if (!strcmp(type, "page") && json_get_str(el, ellen, "id", s->key, sizeof s->key) == 0) s->type = SCR_PAGE;
+        else if (!strcmp(type, "entity") && json_get_str(el, ellen, "entity_id", s->key, sizeof s->key) == 0) s->type = SCR_ENTITY;
+        else if (!strcmp(type, "room") && json_get_str(el, ellen, "name", s->key, sizeof s->key) == 0) s->type = SCR_ROOM;
+        else continue;                                /* unknown type or missing key */
+        if (!s->key[0] && s->type != SCR_FORECAST) continue;
+        l.n++;
+    }
+    l.known = 1;
+    m->layout = l;
+    m->version++;
+    return l.n;
+}
+
 int ui_model_set_state(ui_model *m, const char *entity_id, const char *json, size_t len)
 {
     int i;

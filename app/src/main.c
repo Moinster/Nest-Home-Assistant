@@ -77,6 +77,11 @@ static void on_msg(const char *topic, const char *payload, size_t len, void *ctx
         ui_model_set_forecast(mx->model, payload, len);
     } else if (!strcmp(topic, "pages")) {
         ui_model_set_pages(mx->model, payload, len);
+    } else if (!strcmp(topic, "layout")) {
+        int n = ui_model_set_layout(mx->model, payload, len);
+        if (n < 0) LOGI("ui: layout ignored (malformed)");
+        else if (!len) LOGI("ui: layout cleared, using the entity list");
+        else LOGI("ui: layout with %d screens", n);
     }
 }
 
