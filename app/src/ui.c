@@ -20,7 +20,7 @@
 #define IDLE_DIM_MS     (U.set ? U.set->dim_s * 1000L : 30000L)   /* dim backlight */
 #define IDLE_OFF_MS     (U.set ? U.set->off_s * 1000L : 120000L)  /* backlight off */
 #define IDLE_WIFI_MS    300000L  /* the Wi-Fi setup screen stays open longer */
-#define ADJUST_IDLE_MS  6000L    /* ADJUST -> BROWSE */
+#define ADJUST_IDLE_MS  10000L   /* the dial closes itself after this long */
 #define LEVEL_SEND_MS   250L     /* throttle set_level commands while turning */
 #define BL_ACTIVE       (U.set ? U.set->brightness : 100)
 #define BL_DIM          20
@@ -37,7 +37,7 @@ static struct {
     int sensors_ver, drawn_sensors_ver;
     long last_input_ms;
     /* adjust */
-    int adj_level, adj_dirty;
+    int adj_level, adj_dirty, adj_on;   /* the dial: level 0..100, or on/off for plugs */
     long adj_last_send_ms;
     char cmdq[CMDQ][192];
     int cq_head, cq_n;
@@ -60,6 +60,7 @@ static struct {
 
 static void show(ui_mode m);
 static void push_cmd(const char *json);
+static void send_level(void);
 
 /* The ring steps through "slots": forecast, info pages, then the HA entities.
  * Slots without data are skipped. */
@@ -342,41 +343,43 @@ static lv_color_t color_for(ent_type t)
 static void draw_entity(void)
 {
     const ui_entity *e;
-    char st[32], pos[64], lv[8];
+    char st[32], pos[64], lv[16];
     int adjust = U.mode == UI_ADJUST, has_level, level;
     lv_color_t col;
 
     if (!(e = cur_entity())) return;
     has_level = ui_entity_has_level(e);
-    level = adjust ? U.adj_level : (e->level >= 0 ? e->level : (e->on ? 100 : 0));
+    level = adjust ? (has_level ? U.adj_level : (U.adj_on ? 100 : 0))
+                   : (e->level >= 0 ? e->level : (e->on ? 100 : 0));
     col = color_for(e->type);
 
     lv_label_set_text(U.e_icon, icon_for(e->type));
     lv_obj_set_style_text_color(U.e_icon, e->on || e->type == ENT_SCENE ? col : C_DIM, 0);
     lv_label_set_text(U.e_name, e->name);
 
-    lv_obj_set_style_arc_color(U.e_arc, e->on || adjust ? col : C_DIM, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(U.e_arc, (adjust ? level > 0 : e->on) ? col : C_DIM, LV_PART_INDICATOR);
     lv_obj_set_style_arc_width(U.e_arc, adjust ? 22 : 10, LV_PART_INDICATOR);
     lv_obj_set_style_arc_width(U.e_arc, adjust ? 22 : 10, LV_PART_MAIN);
     lv_arc_set_value(U.e_arc, has_level ? level : (e->on ? 100 : 0));
 
     if (adjust) {
-        snprintf(lv, sizeof lv, "%d%%", level);
+        if (has_level && level > 0) snprintf(lv, sizeof lv, "%d%%", level);
+        else snprintf(lv, sizeof lv, "%s", level > 0 ? "On" : "Off");
         lv_label_set_text(U.e_level, lv);
         lv_obj_clear_flag(U.e_level, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(U.e_state, LV_OBJ_FLAG_HIDDEN);
-        lv_label_set_text(U.e_hint, e->type == ENT_MEDIA ? "Turn for volume" : "Turn for brightness");
+        lv_label_set_text(U.e_hint, e->type == ENT_MEDIA ? "Hold: play/pause  Click: back" : "Hold: on/off  Click: back");
     } else {
         lv_label_set_text(U.e_state, ui_entity_state_text(e, st, sizeof st));
         lv_obj_clear_flag(U.e_state, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(U.e_level, LV_OBJ_FLAG_HIDDEN);
         lv_label_set_text(U.e_hint, e->type == ENT_SCENE ? "Click: run" :
-                                    e->type == ENT_OTHER ? "" : "Click: on / off");
+                                    e->type == ENT_OTHER ? "" : "Click to control");
     }
     if (U.focus >= 0) {
         int i, n = 0;
         for (i = 0; i < U.model->n; i++) n += !strcmp(U.model->e[i].room, e->room);
-        snprintf(pos, sizeof pos, "%s  %d / %d", e->room, U.room_row - 1, n);
+        snprintf(pos, sizeof pos, "%s  %d / %d", e->room, U.room_row - 1, n);   /* row 2 = 1st light */
     } else {
         snprintf(pos, sizeof pos, "%d / %d", U.sel + 1, slot_count());
     }
@@ -496,7 +499,7 @@ static void row_value(int r, char *buf, size_t cap)
     }
     case R_CLOCK:  snprintf(buf, cap, "%s", s->clock24 ? "24 h" : "12 h"); break;
     case R_UNITS:  snprintf(buf, cap, "%s", s->fahrenheit ? "\xc2\xb0" "F" : "\xc2\xb0" "C"); break;
-    case R_RING:   snprintf(buf, cap, "%s", s->ring_step <= 14 ? "Fast" : s->ring_step >= 22 ? "Slow" : "Normal"); break;
+    case R_RING:   snprintf(buf, cap, "%s", s->ring_step <= 28 ? "Fast" : s->ring_step >= 44 ? "Slow" : "Normal"); break;
     case R_OFF:
         if (s->off_s >= 24 * 3600) snprintf(buf, cap, "Never");
         else snprintf(buf, cap, "%d min", s->off_s / 60);
@@ -634,7 +637,7 @@ static void settings_click(void)
     case R_CLICK:  s->click = (s->click + 1) % 4; settings_changed(); break;
     case R_CLOCK:  s->clock24 = !s->clock24; U.last_clock[0] = 0; settings_changed(); break;
     case R_UNITS:  s->fahrenheit = !s->fahrenheit; settings_changed(); break;
-    case R_RING:   s->ring_step = s->ring_step <= 14 ? 18 : s->ring_step <= 22 ? 26 : 11; settings_changed(); break;
+    case R_RING:   s->ring_step = s->ring_step <= 28 ? 36 : s->ring_step <= 44 ? 52 : 22; settings_changed(); break;
     case R_OFF: {
         static const int opts[] = { 60, 120, 300, 600, 24 * 3600 };
         int i, n = (int)(sizeof opts / sizeof opts[0]);
@@ -706,6 +709,65 @@ ui_action ui_take_action(void)
     ui_action a = U.action;
     U.action = UI_ACT_NONE;
     return a;
+}
+
+/* ---- the dial: one control for every device ----
+ * Click a device (or a light in a room) to open it. The ring is then its dial:
+ *   dimmable lights / speakers: turn = brightness / volume in 5 % steps, down to 0 = off;
+ *                               from off, the first notch clockwise turns it back on
+ *   on/off devices (plugs, switches, fans): clockwise = on, counter-clockwise = off
+ * Long press = on/off (play/pause for speakers), short click = close. */
+
+static void dial_open(const ui_entity *e)
+{
+    U.adj_on = e->on;
+    U.adj_level = e->on ? (e->level > 0 ? e->level : 100) : 0;
+    U.adj_dirty = 0;
+    show(UI_ADJUST);
+}
+
+static void dial_close(void)
+{
+    if (U.adj_dirty) send_level();
+    show(U.focus >= 0 ? UI_ROOM : UI_BROWSE);
+}
+
+static void dial_input(const input_event *ev)
+{
+    const ui_entity *e = cur_entity();
+    char buf[192];
+    if (!e) { dial_close(); return; }
+    if (ev->type == EV_ROTATE) {
+        if (!ui_entity_has_level(e)) {                       /* on/off by direction */
+            int on = ev->value > 0;
+            if (on != U.adj_on && ui_cmd_set_on(e, on, buf, sizeof buf) > 0) push_cmd(buf);
+            U.adj_on = on;
+        } else if (U.adj_level == 0 && ev->value > 0 && e->type == ENT_LIGHT) {
+            /* From off: turn back on at its last brightness (HA restores it). */
+            if (ui_cmd_set_on(e, 1, buf, sizeof buf) > 0) push_cmd(buf);
+            U.adj_level = e->last_level > 0 ? e->last_level : 100;
+            U.adj_dirty = 0;
+            U.adj_last_send_ms = now_ms();
+        } else {
+            U.adj_level += ev->value * LEVEL_STEP;
+            if (U.adj_level < 0) U.adj_level = 0;
+            if (U.adj_level > 100) U.adj_level = 100;
+            U.adj_dirty = 1;
+        }
+        draw_entity();
+    } else if (ev->type == EV_LONG_PRESS) {
+        if (ui_cmd_toggle(e, buf, sizeof buf) > 0) push_cmd(buf);
+        if (e->type == ENT_MEDIA) { /* play/pause: volume unchanged */ }
+        else if (ui_entity_has_level(e)) {
+            U.adj_level = U.adj_level > 0 ? 0 : (e->last_level > 0 ? e->last_level : 100);
+            U.adj_dirty = 0;
+        } else {
+            U.adj_on = !U.adj_on;
+        }
+        draw_entity();
+    } else if (ev->type == EV_CLICK) {
+        dial_close();
+    }
 }
 
 /* ---- rooms ---- */
@@ -808,9 +870,7 @@ static void room_all(void)
 static void room_input(const input_event *ev)
 {
     int idx[UI_MAX_ENTITIES], n = room_members(idx, NULL);
-    char buf[192];
-    const ui_entity *e;
-    if (U.mode == UI_ROOM) {
+    {
         if (ev->type == EV_ROTATE) {
             U.room_row += ev->value > 0 ? 1 : -1;
             if (U.room_row < 0) U.room_row = 0;
@@ -819,35 +879,10 @@ static void room_input(const input_event *ev)
         } else if (ev->type == EV_CLICK) {
             if (U.room_row == 0) show(UI_BROWSE);                 /* Back */
             else if (U.room_row == 1) { room_all(); show(UI_ROOM); }
-            else { U.focus = idx[U.room_row - 2]; show(UI_ROOM_ENT); }
+            else { U.focus = idx[U.room_row - 2]; dial_open(&U.model->e[U.focus]); }
         } else if (ev->type == EV_LONG_PRESS) {
             show(UI_BROWSE);
         }
-        return;
-    }
-    /* UI_ROOM_ENT: one light of the room, like a device stop. */
-    if (ev->type == EV_ROTATE) {
-        /* Turn through the room's lights; past the first or last one goes back to the list. */
-        U.room_row += ev->value > 0 ? 1 : -1;
-        if (U.room_row < 2 || U.room_row > n + 1) {
-            if (U.room_row < 2) U.room_row = 1;
-            if (U.room_row > n + 1) U.room_row = n + 1;
-            U.focus = -1;
-            show(UI_ROOM);
-            return;
-        }
-        U.focus = idx[U.room_row - 2];
-        show(UI_ROOM_ENT);
-    } else if (ev->type == EV_CLICK && (e = cur_entity())) {
-        if (ui_cmd_toggle(e, buf, sizeof buf) > 0) push_cmd(buf);
-        if (ui_entity_has_level(e)) {
-            U.adj_level = e->on ? 0 : (e->level > 0 ? e->level : 100);
-            U.adj_dirty = 0;
-            show(UI_ADJUST);
-        }
-    } else if (ev->type == EV_LONG_PRESS) {
-        U.focus = -1;
-        show(UI_ROOM);
     }
 }
 
@@ -879,9 +914,8 @@ static void show(ui_mode m)
     if (U.sel >= n) U.sel = n ? n - 1 : 0;
     if (m == UI_ADJUST && !cur_entity()) m = UI_BROWSE;
     if (m >= UI_SETTINGS && slot_at(U.sel).k != SL_SETTINGS) m = UI_BROWSE;
-    if ((m == UI_ROOM || m == UI_ROOM_ENT) && slot_at(U.sel).k != SL_ROOM) m = UI_BROWSE;
-    if (m == UI_ROOM_ENT && U.focus < 0) m = UI_ROOM;
-    if (m != UI_ROOM_ENT && m != UI_ADJUST) U.focus = -1;   /* leaving a room's light */
+    if (m == UI_ROOM && slot_at(U.sel).k != SL_ROOM) m = UI_BROWSE;
+    if (m != UI_ADJUST) U.focus = -1;   /* leaving a room's light */
     if (U.mode == UI_WIFI && m != UI_WIFI) wifi_open(0);   /* leaving Wi-Fi closes the setup page */
     U.mode = m;
     if (m == UI_HOME) {
@@ -957,7 +991,7 @@ void ui_on_input(const input_event *ev)
     if (wake()) return; /* screen was off: this input only wakes it */
 
     if (U.mode >= UI_SETTINGS) { settings_input(ev); return; }
-    if (U.mode == UI_ROOM || U.mode == UI_ROOM_ENT) { room_input(ev); return; }
+    if (U.mode == UI_ROOM) { room_input(ev); return; }
 
     switch (U.mode) {
     case UI_HOME:
@@ -971,34 +1005,15 @@ void ui_on_input(const input_event *ev)
         } else if (ev->type == EV_CLICK) {
             if (slot_at(U.sel).k == SL_SETTINGS) { U.set_row = R_WIFI; show(UI_SETTINGS); break; }
             if (slot_at(U.sel).k == SL_ROOM) { U.room_row = 1; U.focus = -1; show(UI_ROOM); break; }
-            if (!(e = cur_entity())) break;      /* forecast / lists: nothing to toggle */
-            if (ui_cmd_toggle(e, buf, sizeof buf) > 0) push_cmd(buf);
-            if (ui_entity_has_level(e)) {
-                /* Optimistic: turning on shows the last level (or 100), off shows 0. */
-                U.adj_level = e->on ? 0 : (e->level > 0 ? e->level : 100);
-                U.adj_dirty = 0;
-                show(UI_ADJUST);
-            }
+            if (!(e = cur_entity())) break;      /* forecast / lists: nothing to control */
+            if (e->type == ENT_SCENE) { if (ui_cmd_toggle(e, buf, sizeof buf) > 0) push_cmd(buf); }
+            else if (e->type != ENT_OTHER) dial_open(e);
         } else if (ev->type == EV_LONG_PRESS) {
             show(UI_HOME);
         }
         break;
     case UI_ADJUST:
-        if (ev->type == EV_ROTATE) {
-            U.adj_level += ev->value * LEVEL_STEP;
-            if (U.adj_level < 0) U.adj_level = 0;
-            if (U.adj_level > 100) U.adj_level = 100;
-            U.adj_dirty = 1;
-            draw_entity();
-        } else if (ev->type == EV_CLICK) {
-            if (!(e = cur_entity())) { show(UI_BROWSE); break; }
-            if (ui_cmd_toggle(e, buf, sizeof buf) > 0) push_cmd(buf);
-            U.adj_level = U.adj_level > 0 ? 0 : (e->level > 0 ? e->level : 100);
-            draw_entity();
-        } else if (ev->type == EV_LONG_PRESS) {
-            if (U.adj_dirty) send_level();
-            show(U.focus >= 0 ? UI_ROOM_ENT : UI_BROWSE);
-        }
+        dial_input(ev);
         break;
     default:            /* settings modes are handled above */
         break;
@@ -1050,7 +1065,12 @@ void ui_service(void)
         U.model_ver = U.model->version;
         if (U.mode != UI_HOME) {
             if (slot_count() == 0) show(UI_HOME);
-            else if (U.mode == UI_BROWSE || U.mode == UI_ROOM || U.mode == UI_ROOM_ENT) show(U.mode);
+            else if (U.mode == UI_BROWSE || U.mode == UI_ROOM) show(U.mode);
+            else if (U.mode == UI_ADJUST && !U.adj_dirty && idle > 1500) {
+                /* Nothing pending: follow what HA reports (e.g. the restored brightness). */
+                const ui_entity *e = cur_entity();
+                if (e) { U.adj_on = e->on; U.adj_level = e->on ? (e->level > 0 ? e->level : 100) : 0; draw_entity(); }
+            }
         } else {
             draw_home();
         }
@@ -1059,7 +1079,7 @@ void ui_service(void)
 
     if (U.mode == UI_ADJUST) {
         if (U.adj_dirty && now - U.adj_last_send_ms >= LEVEL_SEND_MS) send_level();
-        if (idle > ADJUST_IDLE_MS) { if (U.adj_dirty) send_level(); show(U.focus >= 0 ? UI_ROOM_ENT : UI_BROWSE); }
+        if (idle > ADJUST_IDLE_MS) dial_close();
     }
     if (U.mode == UI_WIFI && now - U.wifi_drawn_ms > 3000) draw_wifi();   /* status / message */
     if (U.mode != UI_HOME && idle > (U.mode == UI_WIFI ? IDLE_WIFI_MS : IDLE_HOME_MS)) show(UI_HOME);
@@ -1076,8 +1096,10 @@ void ui_force(ui_mode mode, int sel)
     const ui_entity *e;
     U.sel = sel;
     if (mode == UI_WIFI) wifi_open(1);
-    if (mode == UI_ADJUST && (e = cur_entity()))
+    if (mode == UI_ADJUST && (e = cur_entity())) {
+        U.adj_on = e->on;
         U.adj_level = e->level >= 0 ? e->level : 50;
+    }
     show(mode);
     lv_refr_now(NULL);
 }

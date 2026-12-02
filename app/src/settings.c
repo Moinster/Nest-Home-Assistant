@@ -9,7 +9,7 @@ void settings_defaults(settings *s)
     s->brightness = 100;
     s->click = 1;
     s->fahrenheit = 1;
-    s->ring_step = 18;
+    s->ring_step = 36;
     s->clock24 = 0;
     s->dim_s = 30;
     s->off_s = 120;
@@ -23,7 +23,7 @@ void settings_clamp(settings *s)
     s->click = clampi(s->click, 0, 3);
     s->clock24 = !!s->clock24;
     s->fahrenheit = !!s->fahrenheit;
-    s->ring_step = clampi(s->ring_step, 2, 32);
+    s->ring_step = clampi(s->ring_step, 2, 64);
     s->dim_s = clampi(s->dim_s, 5, 3600);
     s->off_s = clampi(s->off_s, s->dim_s, 24 * 3600);
 }

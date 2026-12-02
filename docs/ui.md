@@ -69,12 +69,12 @@ container's UTC time.)
   door locks...). Numbers use HA's display precision, other states HA's translated names.
 - **Settings** (the last stop on the ring; also reachable when HA has sent nothing):
   click to open the list, turn to pick a row, click to change. The top row, **‹ Back**,
-  goes back (holding the ring still works as a shortcut everywhere).
+  goes back (holding the ring is also a shortcut back, except in the dial).
   - **Wi-Fi:** shows the network, signal and IP, plus a QR code for the setup page and a
     4-digit PIN (see below).
   - **Brightness** (turn to set, 10-100 %), **Ring click** off/classic/soft/sharp (classic = the stock Nest click: 2 kHz for ~5.5 ms on the pwm-beeper, measured by tracing the Nest's app),
     **Units** °F/°C, **Clock** 12 h (5:38 PM) / 24 h, **Ring speed** fast/normal/slow
-    (11/18/26 sensor counts per step; default Normal), **Screen off** after 1/2/5/10 min or never.
+    (22/36/52 sensor counts per step; default Normal), **Screen off** after 1/2/5/10 min or never.
   - **About:** app version, IP, Wi-Fi network, uptime.
   - **Restart:** click twice within 4 s to reboot the Nest.
   - Saved to `/media/data/nest-ha.conf` (survives reboots; `--config` to change).
@@ -82,18 +82,20 @@ container's UTC time.)
   - Clockwise moves forward (the ring sensor counts the other way, so the driver negates
     it; `--ring-reverse 1` restores the raw direction).
 - **Rooms:** pick HA areas in the blueprint and each becomes one stop ("Kitchen, 2 of 3
-  on"). Click it for a list: **All lights** (turns everything off if any light is on,
-  otherwise all on), then each light. Click a light to control it like any device (click
-  toggles, turn for brightness); while a light is open, turning moves to the next light in
-  the room, and turning past the first or last light returns to the list. The list's top
-  row, **‹ Back**, returns to browsing; holding the ring goes back one level anywhere.
+  on"). Click it for a list: **‹ Back**, **All lights** (turns everything off if any light
+  is on, otherwise all on), then each light. Click a light to open its dial (below); it
+  controls only that light, and a click goes back to the list.
 - **Browse:** one entity per screen. **Turn** the ring to step through the entities
-  (wraps around). **Click** toggles a light/switch/fan, plays or pauses a media player,
-  or runs a scene/script. **Long-press** goes back home.
-- **Adjust:** clicking a light or media player also opens adjust mode (thick ring, big
-  %). **Turn** to set brightness or volume in 5 % steps; commands are throttled to 4 per
-  second and the final value is always sent. Click toggles again; long-press or 6 s idle
-  goes back to browse.
+  (wraps around). **Click** opens the device's dial, or runs a scene/script.
+  **Long-press** goes back home.
+- **The dial** (one control for every device, thick ring and big % or On/Off):
+  - **Turn**, dimmable lights and speakers: brightness or volume in 5 % steps, down to 0 %
+    (off). From off, the first notch clockwise turns the light back on at its last
+    brightness. Commands are throttled to 4 per second and the final value is always sent.
+  - **Turn**, on/off devices (plugs, switches, fans, lights HA reports as `onoff` only):
+    clockwise = on, counter-clockwise = off.
+  - **Long-press:** on/off (play/pause for a speaker).
+  - **Click** (or 10 s idle): close the dial, back to browsing or the room list.
 - **Idle:** after 30 s with no input the screen returns home and dims to 20 %. After 2 min
   the backlight turns off. Proximity (the backplate's near-PIR) or the ring wakes it. A
   ring turn or click while the screen is off only wakes it, so nothing is toggled blind.
@@ -107,11 +109,11 @@ container's UTC time.)
 | Topic | Direction | Payload |
 |---|---|---|
 | `<base>/ui/entities` | HA → Nest, retained | `[{"id":"light.kitchen","name":"Kitchen"}, ...]` in display order. Optional `"type"` (otherwise taken from the domain) and `"room"` (entities with the same room share one Room stop). Max 16 entities. |
-| `<base>/ui/state/<entity_id>` | HA → Nest, retained | `{"state":"on","level":60}`. `level` is 0–100 (brightness % / volume %) or null. A bare `on`/`off` also works. |
+| `<base>/ui/state/<entity_id>` | HA → Nest, retained | `{"state":"on","level":60,"dim":true}`. `level` is 0–100 (brightness % / volume %) or null; `dim` false marks an on/off-only light (the dial then works by direction). A bare `on`/`off` also works. |
 | `<base>/ui/weather` | HA → Nest, retained | `{"condition":"cloudy","temperature":43,"unit":"F","high":47,"low":36,"night":false}`. HA condition names; high/low may be null. |
 | `<base>/ui/forecast` | HA → Nest, retained | `{"unit":"F","days":[{"day":"Tue","cond":"rainy","hi":47,"lo":36,"rain":60}],"hours":[{"time":"4 PM","cond":"cloudy","temp":44}]}`. Up to 5 days and 4 hours; `rain` may be null. |
 | `<base>/ui/pages` | HA → Nest, retained | `[{"id":"calendar","title":"Calendar","items":[{"label":"Dentist","value":"Today 3:30 PM"}]},{"id":"glance","title":"Glance","items":[...]}]`. Up to 3 pages of 5 items, shown in this order; empty pages are skipped. |
-| `<base>/ui/cmd` | Nest → HA | `{"entity_id":"light.kitchen","action":"toggle"}`, `{"entity_id":"light.kitchen","action":"set_level","level":60}`, `{"entity_id":"scene.movie","action":"activate"}`, `{"entity_id":"light.k1","action":"turn_on"}` / `turn_off` (a room's All lights) |
+| `<base>/ui/cmd` | Nest → HA | `{"entity_id":"light.kitchen","action":"toggle"}`, `{"entity_id":"light.kitchen","action":"set_level","level":60}`, `{"entity_id":"scene.movie","action":"activate"}`, `{"entity_id":"light.k1","action":"turn_on"}` / `turn_off` (the dial and a room's All lights) |
 
 Supported domains: `light` (toggle, brightness), `switch`/`fan`/`input_boolean` (toggle),
 `media_player` (play/pause, volume), `scene`/`script` (activate).

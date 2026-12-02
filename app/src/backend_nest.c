@@ -68,7 +68,7 @@ static nest_priv g_nest;
 static const char *g_cfg_bp_dev;
 /* Raw optical-ring counts per UI step. The ring sensor (avago-adbs-a330) reports many
  * small counts for a slight touch; 1:1 made the UI far too jumpy (2026-12-01 test). */
-static int g_ring_counts = 18;
+static int g_ring_counts = 36;
 
 void backend_nest_ring_counts(int counts) { if (counts > 0) g_ring_counts = counts; }
 

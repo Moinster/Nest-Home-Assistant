@@ -2,8 +2,9 @@
  *
  * Views:
  *   HOME    clock, big room temperature, humidity (from the backplate)
- *   BROWSE  one HA entity at a time; ring turns select, click toggles/activates
- *   ADJUST  after toggling a light/media player: ring turns set brightness/volume
+ *   BROWSE  one stop at a time; ring turns select, click opens a device's dial
+ *   ADJUST  the dial: turn = brightness/volume (0 = off; on/off devices by direction),
+ *           hold = on/off (play/pause), click = close
  * Long-press goes back one level (ADJUST -> BROWSE -> HOME). 30 s idle -> HOME.
  * Backlight: dims after 30 s idle, off after 2 min; proximity or the ring wakes it
  * (a ring turn or click while the screen is off only wakes it). */
@@ -15,7 +16,7 @@
 #include "ui_model.h"
 #include "settings.h"
 
-typedef enum { UI_HOME = 0, UI_BROWSE, UI_ADJUST, UI_ROOM, UI_ROOM_ENT,
+typedef enum { UI_HOME = 0, UI_BROWSE, UI_ADJUST, UI_ROOM,
                UI_SETTINGS, UI_SET_EDIT, UI_WIFI, UI_ABOUT } ui_mode;
 
 /* Actions the UI asks main() to carry out (ui_take_action). */
