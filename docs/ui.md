@@ -48,8 +48,8 @@ below, 165 automated checks). Not run on the Nest yet.
 (Grey corners = outside the round panel. Screenshots use sample data; the clock shows the
 container's UTC time.)
 
+- **Home:** clock, room temperature (°F by default, `--units C`), and humidity from the
   backplate.
-  backplate. The orange ring shows the temperature on a 50–90 °F scale.
 - **Weather:** once HA sends the weather, the home screen gets a dark sky gradient
   (blue by day, navy at night) with a faded picture at the top: sun, moon and stars,
   clouds, rain, snow, fog, wind lines or a lightning bolt. Below the room temperature it
