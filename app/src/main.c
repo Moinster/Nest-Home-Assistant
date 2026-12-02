@@ -18,8 +18,11 @@
 #include "websetup.h"
 #include "version.h"
 
+#include <fcntl.h>
+#include <linux/input.h>
 #include <math.h>
 #include <signal.h>
+#include <sys/ioctl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -106,6 +109,8 @@ static void usage(void)
             "                       ./nest-ha.conf otherwise); --units/--ring-step/--click override it\n"
             "  --setup-port N       Wi-Fi setup page port (default 8081, 0 = off)\n"
             "  --screenshots DIR    render each screen with sample data to DIR/*.png and exit\n"
+            "  --boot-check-click [DEV]  exit 0 if the ring is held down (default /dev/input/event2;\n"
+            "                       used at boot by nest-ha-boot to fall back to the stock app)\n"
             "  --host H --port P    MQTT broker (env NEST_HA_HOST/PORT)\n"
             "  --user U --pass P    MQTT credentials (env NEST_HA_USER/PASS)\n"
             "  --node-id ID         HA node id (default nest_ha)\n"
@@ -118,6 +123,8 @@ static void usage(void)
 
 static int g_ui;                 /* screen enabled */
 static settings g_set;
+/* "Nest app" in Settings writes this; nest-ha-boot then boots the stock app (docs/boot.md). */
+#define STOCK_FLAG "/media/data/nest-ha/boot-stock"
 static const char *g_set_path;
 static int g_is_nest;
 
@@ -149,10 +156,36 @@ static void local_tick(backend *be, input_event *ev)
     }
     ui_service();
     websetup_service();
-    if (ui_take_action() == UI_ACT_REBOOT) {
+    switch (ui_take_action()) {
+    case UI_ACT_REBOOT:
         LOGI("ui: restart requested from Settings");
         if (g_is_nest) { sync(); if (system("/sbin/reboot") != 0) LOGE("reboot failed"); }
+        break;
+    case UI_ACT_STOCK: {
+        /* "Nest app" in Settings: nest-ha-boot sees this flag and boots the stock app. */
+        FILE *f = fopen(STOCK_FLAG, "w");
+        LOGI("ui: switching back to the Nest app (%s)", STOCK_FLAG);
+        if (f) { fputs("switched back in Settings\n", f); fclose(f); }
+        else LOGE("cannot write %s", STOCK_FLAG);
+        if (g_is_nest) { sync(); if (system("/sbin/reboot") != 0) LOGE("reboot failed"); }
+        break;
     }
+    default:
+        break;
+    }
+}
+
+/* Ring held down? The click is the twl4030 power button (KEY_POWER on event2). Used by
+ * nest-ha-boot at boot: holding the ring while the Nest starts boots the stock app. */
+static int click_held(const char *dev)
+{
+    unsigned char keys[KEY_MAX / 8 + 1];
+    int fd = open(dev, O_RDONLY), held;
+    if (fd < 0) return 0;
+    memset(keys, 0, sizeof keys);
+    held = ioctl(fd, EVIOCGKEY(sizeof keys), keys) >= 0 && ((keys[KEY_POWER / 8] >> (KEY_POWER % 8)) & 1);
+    close(fd);
+    return held;
 }
 
 /* Wait ms milliseconds while keeping the device responsive (used while offline). */
@@ -295,10 +328,14 @@ static int screenshots(const char *dir)
         ui_force(UI_ABOUT, last); rc |= shot(dir, "30-settings-about");
         {   /* first click on Restart: the confirmation */
             input_event ev;
-            ui_force(UI_SETTINGS, last); ui_force_setting_row(9);
+            ui_force(UI_SETTINGS, last); ui_force_setting_row(10);
             ev.type = EV_CLICK; ev.value = 0;
             ui_on_input(&ev);
             rc |= shot(dir, "33-settings-restart");
+            ui_force(UI_SETTINGS, last); ui_force_setting_row(9);
+            ui_on_input(&ev);                     /* "Nest app": the same confirmation */
+            rc |= shot(dir, "36-settings-nest-app");
+            ui_take_action();
         }
         websetup_close();
     }
@@ -424,6 +461,11 @@ int main(int argc, char **argv)
         if (!strcmp(a, "-v")) { g_verbose = 1; continue; }
         if (!strcmp(a, "-h") || !strcmp(a, "--help")) { usage(); return 0; }
         if (!strcmp(a, "--backplate-force")) { bp_force = 1; continue; }
+        if (!strcmp(a, "--boot-check-click")) {             /* exit 0 if the ring is held */
+            int held = click_held(v ? v : "/dev/input/event2");
+            printf("%s\n", held ? "held" : "not held");
+            return held ? 0 : 1;
+        }
         if (!v) { usage(); return 2; }
         if (!strcmp(a, "--backend")) backend_name = v;
         else if (!strcmp(a, "--input")) input = v;

@@ -1,0 +1,117 @@
+#!/bin/sh
+# nest-ha at boot, in place of the Nest's own app (nlclient).
+#
+# Installed in /media/data/nest-ha/ by scripts/install.sh, which also adds one line to
+# /etc/init.d/rcS, just before monit starts:
+#     [ -x /media/data/nest-ha/nest-ha-boot ] && /media/data/nest-ha/nest-ha-boot hook # nest-ha
+#
+#   hook      (rcS, before monit) decide this boot: nest-ha or the stock nlclient.
+#             For nest-ha, bind-mount our monit rule over /etc/monit.d/nlclient.monitrc,
+#             so monit starts nest-ha and nlclient never runs. Nothing on / is changed;
+#             the bind mount is gone at the next boot.
+#   start     (monit) start nest-ha in the background
+#   stop      (monit) stop it
+#   fallback  (monit, nest-ha keeps dying) boot the stock app once, then reboot
+#   status    print the mode and the flags
+#
+# Stock nlclient is used for a boot when:
+#   - boot-stock exists ("Switch back to Nest app" in Settings, or by hand: persistent)
+#   - stock-once exists (left by fallback: this boot only)
+#   - the ring is held down (click) while the Nest boots
+#   - nest-ha didn't stay up for 2 minutes on the last 3 boots (then boot-stock is set)
+# Stock nlclient is never touched: its monit rule (and its 5-restarts -> recovery /
+# factory-reset path) only exists on stock boots, where nlclient runs as usual.
+# The hardware watchdog is fed by watchdogd, which runs on every boot.
+
+NH=${NH_DIR:-/media/data/nest-ha}
+MONIT_RULE=${NH_MONIT_RULE:-/etc/monit.d/nlclient.monitrc}
+MOUNT=${NH_MOUNT:-mount}
+REBOOT=${NH_REBOOT:-/sbin/reboot}
+LOGGER=${NH_LOGGER:-logger}
+PIDFILE=${NH_PIDFILE:-/var/run/nest-ha.pid}
+LOGFILE=${NH_LOGFILE:-/tmp/nest-ha.log}
+HEALTHY_S=${NH_HEALTHY_S:-120}
+MAX_TRIES=3
+
+log() { $LOGGER -t nest-ha-boot "$*" 2>/dev/null; echo "nest-ha-boot: $*"; }
+
+stock() { log "stock Nest app this boot: $*"; exit 0; }
+
+hook() {
+    [ -x "$NH/nest-ha" ] || stock "no $NH/nest-ha"
+    [ -f "$NH/nest-ha.monitrc" ] || stock "no monit rule"
+    [ -e "$NH/boot-stock" ] && stock "boot-stock is set ($(cat "$NH/boot-stock" 2>/dev/null))"
+    if [ -e "$NH/stock-once" ]; then
+        rm -f "$NH/stock-once"
+        stock "fallback from the last boot"
+    fi
+    if "$NH/nest-ha" --boot-check-click >/dev/null 2>&1; then
+        stock "the ring was held during boot"
+    fi
+    tries=$(cat "$NH/boot-tries" 2>/dev/null)
+    case "$tries" in ''|*[!0-9]*) tries=0 ;; esac
+    tries=$((tries + 1))
+    if [ "$tries" -gt "$MAX_TRIES" ]; then
+        echo "nest-ha did not stay up on $MAX_TRIES boots" > "$NH/boot-stock"
+        rm -f "$NH/boot-tries"
+        stock "nest-ha did not stay up on $MAX_TRIES boots: boot-stock set"
+    fi
+    echo "$tries" > "$NH/boot-tries"
+    if ! $MOUNT -o bind "$NH/nest-ha.monitrc" "$MONIT_RULE"; then
+        stock "bind mount failed"
+    fi
+    log "nest-ha this boot (try $tries)"
+}
+
+start() {
+    if [ -f "$NH/nest-ha.env" ]; then
+        set -a
+        . "$NH/nest-ha.env"
+        set +a
+    fi
+    : > "$LOGFILE"
+    # shellcheck disable=SC2086
+    nohup "$NH/nest-ha" --backend nest --backplate /dev/ttyO2 --display fb \
+        --node-id "${NEST_HA_NODE_ID:-nest_ha}" --name "${NEST_HA_NAME:-Nest HA Hub (app)}" \
+        --interval 30 ${NEST_HA_ARGS} >> "$LOGFILE" 2>&1 < /dev/null &
+    echo $! > "$PIDFILE"
+    # Stayed up for a while: this install works, reset the boot counter.
+    ( sleep "$HEALTHY_S"; kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null && rm -f "$NH/boot-tries" ) \
+        > /dev/null 2>&1 < /dev/null &
+}
+
+stop() {
+    pid=$(cat "$PIDFILE" 2>/dev/null)
+    [ -n "$pid" ] || return 0
+    kill -TERM "$pid" 2>/dev/null
+    i=0
+    while kill -0 "$pid" 2>/dev/null && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done
+    kill -KILL "$pid" 2>/dev/null
+    rm -f "$PIDFILE"
+}
+
+fallback() {
+    log "nest-ha keeps stopping: rebooting into the stock Nest app once"
+    touch "$NH/stock-once"
+    sync
+    $REBOOT
+}
+
+status() {
+    if grep -q "$NH/nest-ha" "$MONIT_RULE" 2>/dev/null; then echo "mode: nest-ha"; else echo "mode: stock"; fi
+    for f in boot-stock stock-once boot-tries; do
+        [ -e "$NH/$f" ] && echo "$f: $(cat "$NH/$f" 2>/dev/null)"
+    done
+    pid=$(cat "$PIDFILE" 2>/dev/null)
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && echo "nest-ha running (pid $pid)"
+    return 0
+}
+
+case "$1" in
+    hook) hook ;;
+    start) start ;;
+    stop) stop ;;
+    fallback) fallback ;;
+    status) status ;;
+    *) echo "usage: $0 hook|start|stop|fallback|status" >&2; exit 2 ;;
+esac

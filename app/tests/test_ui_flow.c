@@ -318,6 +318,14 @@ int main(void)
     CHECK(ui_get_mode() == UI_SETTINGS && ui_take_action() == UI_ACT_NONE, "first click on Restart only asks");
     in(EV_CLICK, 0);
     CHECK(ui_take_action() == UI_ACT_REBOOT, "second click restarts");
+    in(EV_ROTATE, -1);                                            /* "Nest app", just above Restart */
+    in(EV_CLICK, 0);
+    CHECK(ui_get_mode() == UI_SETTINGS && ui_take_action() == UI_ACT_NONE, "first click on Nest app only asks");
+    in(EV_ROTATE, 1); in(EV_ROTATE, -1);                          /* moving away cancels the confirm */
+    in(EV_CLICK, 0);
+    CHECK(ui_take_action() == UI_ACT_NONE, "confirm cancelled by moving");
+    in(EV_CLICK, 0);
+    CHECK(ui_take_action() == UI_ACT_STOCK, "second click: back to the Nest app");
 
     /* Thermostats: setpoint dial, low/high range, mode list. */
     {

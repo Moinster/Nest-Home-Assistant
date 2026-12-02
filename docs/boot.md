@@ -1,0 +1,97 @@
+# nest-ha at boot (in place of the Nest's own app)
+
+So far nest-ha ran in test sessions: stop the Nest's app (`nlclient`), run ours for a
+while, reboot to get the Nest's back. This makes nest-ha the app the Nest boots into,
+with a way back at every step.
+
+## How it works
+
+The stock boot (`/etc/init.d/rcS`) starts `monit`, and monit starts `nlclient` from its
+rule `/etc/monit.d/nlclient.monitrc`. That rule also says "after 5 restarts run
+`client_recovery`", and `client_recovery` can **factory-reset** the Nest.
+
+The install adds **one line** to `rcS`, just before monit starts:
+
+```sh
+[ -x /media/data/nest-ha/nest-ha-boot ] && /media/data/nest-ha/nest-ha-boot hook # nest-ha
+```
+
+At every boot, `nest-ha-boot hook` decides:
+
+| Situation | This boot |
+|---|---|
+| `/media/data/nest-ha/boot-stock` exists (Settings › Nest app, uninstall, or by hand) | stock Nest app |
+| `stock-once` exists (left by the fallback below) | stock Nest app, once |
+| **the ring is held down** while the Nest boots | stock Nest app |
+| nest-ha didn't stay up 2 minutes on the last 3 boots | stock Nest app, and `boot-stock` is set |
+| otherwise | **nest-ha** |
+
+For nest-ha, the hook **bind-mounts** our monit rule (`nest-ha.monitrc`) over
+`nlclient.monitrc`. Nothing on the root file system is changed by this, and the mount is
+gone at the next boot. Monit then:
+
+- starts nest-ha instead of nlclient. nlclient never runs, so its factory-reset rule never applies.
+- if nest-ha stops 3 times within ~100 s, runs `nest-ha-boot fallback`. That reboots once into the stock app (`stock-once`), with no factory reset.
+
+The hardware watchdog is fed by `watchdogd`, which runs on every boot and doesn't depend on
+nlclient. The rest of the Nest's services still run as usual: Wi-Fi, ssh, NoLongerEvil's
+API server.
+
+On stock boots nothing changes at all: nlclient runs with its own monit rule, exactly as
+before the install.
+
+## Install / update / undo (from the PC)
+
+The scripts use the `nest` ssh alias (key login; they never ask for a password). The
+MQTT settings come from `.env`.
+
+```bash
+scripts/build-arm.sh
+scripts/install.sh --dry-run     # prints exactly what it will change, changes nothing
+scripts/install.sh               # install, or update the app (safe to run again)
+scripts/install.sh --reboot      # ... and reboot into nest-ha
+
+scripts/uninstall.sh --dry-run
+scripts/uninstall.sh             # restore rcS (identical to the backup), set boot-stock
+scripts/uninstall.sh --purge     # ... and delete /media/data/nest-ha
+```
+
+What install puts on the Nest:
+
+| Path | What |
+|---|---|
+| `/media/data/nest-ha/nest-ha` | the app |
+| `/media/data/nest-ha/nest-ha-boot` | the boot script (`device/nest-ha-boot`) |
+| `/media/data/nest-ha/nest-ha.monitrc` | the monit rule (`device/nest-ha.monitrc`) |
+| `/media/data/nest-ha/nest-ha.env` | MQTT broker address, user, password (mode 600) |
+| `/media/data/nest-ha/backup/rcS.orig` | the original `/etc/init.d/rcS` (first install only) |
+| `/etc/init.d/rcS` | the one line above |
+
+Every copy is checked (md5) before anything is switched over. The new `rcS` is checked
+with `sh -n` before it replaces the old one.
+
+## Getting back to the Nest's own app
+
+- **Settings › Nest app** on the Nest: click, then click again to confirm. It sets `boot-stock` and reboots. nest-ha stays installed, and `scripts/install.sh` switches it back on.
+- **Hold the ring down while the Nest boots:** the stock app for that boot. This works even if nest-ha shows nothing.
+- **Over ssh:** `touch /media/data/nest-ha/boot-stock; reboot` (stock from then on), or `scripts/uninstall.sh`.
+- **On its own:** if nest-ha keeps crashing, the next boot is stock. If it fails on 3 boots in a row, stock stays until you install again.
+
+## What you lose while nest-ha runs
+
+nlclient doesn't run, so:
+
+- **The NoLongerEvil connection.** NoLongerEvil's climate entity for this Nest in HA goes unavailable, and the Nest no longer reports to the NoLongerEvil server. (NoLongerEvil's local API server still runs, but has nothing new to report.)
+- **The Nest as a thermostat.** Its own HVAC control, schedules, learning and Away are gone. In this setup nothing is wired to the HVAC terminals, and the house HVAC is controlled through HA (the Thermostat screen) instead.
+- **The Nest's own screens and setup menus.**
+- **Housekeeping nlclient did at start:** clearing `/media/scratch` and backplate firmware updates.
+
+Battery charging is done by the backplate itself, and nest-ha keeps the backplate link up.
+
+## Before it can be called done
+
+- **Soak test:** our longest run without nlclient was 15 minutes. The first installed boot should run for hours. We need to check that nothing else on the Nest (its software heartbeat `nlheartbeatd`, monit's memory rule at 41 MB) reboots it.
+- **Recovery paths:** check each one on the device: the ring held at boot, Settings › Nest app, and uninstall.
+
+Tests: `scripts/test-boot.sh` runs install, the boot hook and uninstall on a fake Nest (Alpine
+container): idempotent install, exact rcS restore, every fallback.
