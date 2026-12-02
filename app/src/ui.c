@@ -65,6 +65,7 @@ static void push_cmd(const char *json);
 static void send_level(void);
 static void scroll_label(lv_obj_t *l);
 static void set_text_keep(lv_obj_t *l, const char *txt);
+static void at_scroll(lv_obj_t *parent, const lv_font_t *f, lv_color_t col, int y, int w, const char *txt);
 
 /* The ring steps through "slots". With a layout from HA (ui/layout) they follow it;
  * without one they are derived: forecast, info pages, then the HA entities (rooms at
@@ -538,7 +539,7 @@ static void draw_page(int idx)
     lv_color_t accent = glance ? lv_color_hex(0x50d0c0) : lv_color_hex(0x8c9cff);
     lv_obj_clean(U.pgv);
     at(U.pgv, &lv_font_montserrat_20, accent, 0, -118, glance ? LV_SYMBOL_EYE_OPEN : LV_SYMBOL_LIST);
-    at(U.pgv, &lv_font_montserrat_20, C_TEXT, 0, -92, pg->title);
+    at_scroll(U.pgv, &lv_font_montserrat_20, C_TEXT, -92, 220, pg->title);
     for (i = 0; i < n; i++) {
         const ui_page_item *it = &pg->it[i];
         int y = -52 + i * 44;
@@ -918,7 +919,7 @@ static void draw_room_cover(void)
     lv_obj_set_style_arc_color(arc, on ? C_LIGHT : C_DIM, LV_PART_INDICATOR);
     lv_arc_set_value(arc, n ? on * 100 / n : 0);
     at(U.roomv, &lv_font_montserrat_28, on ? C_LIGHT : C_DIM, 0, -70, LV_SYMBOL_HOME);
-    at(U.roomv, &lv_font_montserrat_28, C_TEXT, 0, -22, n ? U.model->e[idx[0]].room : "");
+    at_scroll(U.roomv, &lv_font_montserrat_28, C_TEXT, -22, 220, n ? U.model->e[idx[0]].room : "");   /* inside the ring */
     if (on == 0) snprintf(buf, sizeof buf, "All off");
     else if (on == n) snprintf(buf, sizeof buf, "All on");
     else snprintf(buf, sizeof buf, "%d of %d on", on, n);
@@ -934,7 +935,7 @@ static void draw_room_list(void)
     char st[32];
     lv_obj_clean(U.roomv);
     if (!n) return;
-    at(U.roomv, &lv_font_montserrat_14, C_DIM, 0, -126, U.model->e[idx[0]].room);
+    at_scroll(U.roomv, &lv_font_montserrat_14, C_DIM, -126, 170, U.model->e[idx[0]].room);
     if (U.room_row > n + 1) U.room_row = n + 1;
     for (i = -2; i <= 2; i++) {
         int r = U.room_row + i, y = i * 40, sel = i == 0;

@@ -319,6 +319,17 @@ static int screenshots(const char *dir)
         ui_service();
         ui_force(UI_BROWSE, 3); rc |= shot(dir, "31-room");
         ui_force(UI_ROOM, 3);   rc |= shot(dir, "32-room-list");
+        {   /* a room name too long for the ring scrolls inside it */
+            static const char longroom[] =
+                "[{\"id\":\"light.b1\",\"name\":\"Main Lights\",\"room\":\"Basement Sitting Area\"},"
+                "{\"id\":\"switch.fan\",\"name\":\"Fan\"}]";
+            ui_model_set_config(&g_model, longroom, strlen(longroom));
+            ui_service();
+            ui_force(UI_BROWSE, 3); rc |= shot(dir, "34-room-long-name");
+            ui_force(UI_ROOM, 3);   rc |= shot(dir, "35-room-long-list");
+            ui_model_set_config(&g_model, rooms, strlen(rooms));
+            ui_service();
+        }
 
         /* Themes (ui/theme): the same presets the HA integration offers. */
         {
