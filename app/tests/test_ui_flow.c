@@ -77,21 +77,31 @@ int main(void)
     CHECK(!strcmp(cmd(), "{\"entity_id\":\"scene.movie\",\"action\":\"activate\"}"), "scene activate");
     CHECK(ui_get_mode() == UI_BROWSE, "scene stays in browse");
 
-    /* Switch: click toggles, no adjust mode. */
+    /* Switch: click opens the dial; clockwise = on, counter-clockwise = off, click closes. */
     in(EV_ROTATE, -1);
     in(EV_CLICK, 0);
-    CHECK(!strcmp(cmd(), "{\"entity_id\":\"switch.fan\",\"action\":\"toggle\"}"), "switch toggle");
-    CHECK(ui_get_mode() == UI_BROWSE, "switch stays in browse");
-
-    /* Light (off): click toggles on and enters ADJUST at 100 %; turning sets brightness. */
+    CHECK(*cmd() == 0 && ui_get_mode() == UI_ADJUST, "switch: click opens the dial, no command");
+    in(EV_ROTATE, 1);
+    CHECK(!strcmp(cmd(), "{\"entity_id\":\"switch.fan\",\"action\":\"turn_on\"}"), "switch: clockwise = on");
+    in(EV_ROTATE, 1);
+    CHECK(*cmd() == 0, "switch: already on, nothing more");
     in(EV_ROTATE, -1);
-    in(EV_CLICK, 0);
-    CHECK(!strcmp(cmd(), "{\"entity_id\":\"light.kitchen\",\"action\":\"toggle\"}"), "light toggle");
-    CHECK(ui_get_mode() == UI_ADJUST, "light -> adjust");
-    in(EV_ROTATE, -2);
-    in(EV_ROTATE, -2);
-    /* Throttled to one command per 250 ms: long-press flushes the final level. */
+    CHECK(!strcmp(cmd(), "{\"entity_id\":\"switch.fan\",\"action\":\"turn_off\"}"), "switch: counter-clockwise = off");
     in(EV_LONG_PRESS, 0);
+    CHECK(!strcmp(cmd(), "{\"entity_id\":\"switch.fan\",\"action\":\"toggle\"}"), "switch: hold toggles");
+    in(EV_CLICK, 0);
+    CHECK(*cmd() == 0 && ui_get_mode() == UI_BROWSE, "switch: click closes the dial");
+
+    /* Light (off): click opens the dial; the first notch clockwise turns it on, then brightness. */
+    in(EV_ROTATE, -1);
+    in(EV_CLICK, 0);
+    CHECK(*cmd() == 0 && ui_get_mode() == UI_ADJUST, "light: click opens the dial, no command");
+    in(EV_ROTATE, 1);
+    CHECK(!strcmp(cmd(), "{\"entity_id\":\"light.kitchen\",\"action\":\"turn_on\"}"), "light: clockwise from off = on");
+    in(EV_ROTATE, -2);
+    in(EV_ROTATE, -2);
+    /* Throttled to one command per 250 ms: closing flushes the final level. */
+    in(EV_CLICK, 0);
     {
         const char *c = cmd(), *last = c;
         char keep[256];
@@ -100,7 +110,13 @@ int main(void)
         CHECK(!strcmp(keep, "{\"entity_id\":\"light.kitchen\",\"action\":\"set_level\",\"level\":80}"),
               "final level 80 (got %s)", keep);
     }
-    CHECK(ui_get_mode() == UI_BROWSE, "long-press: adjust -> browse");
+    CHECK(ui_get_mode() == UI_BROWSE, "click: dial -> browse");
+    in(EV_CLICK, 0);
+    in(EV_LONG_PRESS, 0);
+    CHECK(!strcmp(cmd(), "{\"entity_id\":\"light.kitchen\",\"action\":\"toggle\"}") && ui_get_mode() == UI_ADJUST,
+          "light: hold toggles, dial stays open");
+    in(EV_CLICK, 0);
+    CHECK(*cmd() == 0 && ui_get_mode() == UI_BROWSE, "nothing pending on close");
     in(EV_LONG_PRESS, 0);
     CHECK(ui_get_mode() == UI_HOME, "long-press: browse -> home");
 
@@ -129,8 +145,8 @@ int main(void)
     CHECK(ui_get_sel() == 1, "-> glance (empty calendar skipped)");
     in(EV_ROTATE, 1);
     in(EV_CLICK, 0);
-    CHECK(!strcmp(cmd(), "{\"entity_id\":\"light.kitchen\",\"action\":\"toggle\"}"), "then the first device");
-    in(EV_LONG_PRESS, 0);
+    CHECK(ui_get_mode() == UI_ADJUST && ui_get_sel() == 2, "then the first device");
+    in(EV_CLICK, 0);
     in(EV_LONG_PRESS, 0);
     in(EV_ROTATE, -1);
     CHECK(ui_get_sel() == 4, "counter-clockwise from home -> last device (sel %d)", ui_get_sel());
@@ -168,18 +184,19 @@ int main(void)
         in(EV_ROTATE, 1);
         in(EV_ROTATE, 1);                                     /* row 3: Table */
         in(EV_CLICK, 0);
-        CHECK(ui_get_mode() == UI_ROOM_ENT, "click opens the light");
-        in(EV_CLICK, 0);
-        CHECK(!strcmp(cmd(), "{\"entity_id\":\"light.k2\",\"action\":\"toggle\"}") && ui_get_mode() == UI_ADJUST,
-              "toggle + brightness for the room's light");
+        CHECK(*cmd() == 0 && ui_get_mode() == UI_ADJUST, "click opens the light's dial");
         in(EV_LONG_PRESS, 0);
-        CHECK(ui_get_mode() == UI_ROOM_ENT, "hold: back to the light");
-        in(EV_ROTATE, 1);
+        CHECK(!strcmp(cmd(), "{\"entity_id\":\"light.k2\",\"action\":\"toggle\"}") && ui_get_mode() == UI_ADJUST,
+              "hold toggles the room's light");
         in(EV_CLICK, 0);
-        CHECK(!strcmp(cmd(), "{\"entity_id\":\"light.k3\",\"action\":\"toggle\"}"), "turning moves to the next light");
-        in(EV_LONG_PRESS, 0);                                 /* adjust -> light */
-        in(EV_ROTATE, 1);                                     /* past the last light */
-        CHECK(ui_get_mode() == UI_ROOM, "turning past the last light: back to the list");
+        CHECK(ui_get_mode() == UI_ROOM, "click: back to the room list");
+        in(EV_ROTATE, 1);                                     /* row 4: Island */
+        in(EV_CLICK, 0);
+        in(EV_ROTATE, 1);
+        CHECK(!strcmp(cmd(), "{\"entity_id\":\"light.k3\",\"action\":\"turn_on\"}"), "dial controls only that light");
+        in(EV_CLICK, 0);
+        while (*cmd()) ;
+        CHECK(ui_get_mode() == UI_ROOM, "back to the list again");
         { int k; for (k = 0; k < 9; k++) in(EV_ROTATE, -1); }   /* clamps at row 0: Back */
         in(EV_CLICK, 0);
         CHECK(ui_get_mode() == UI_BROWSE && ui_get_sel() == 2, "Back row: back to browsing at the room");

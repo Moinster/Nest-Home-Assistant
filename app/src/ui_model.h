@@ -5,7 +5,8 @@
  *   <base>/ui/entities          HA -> Nest, retained: [{"id":"light.kitchen","name":"Kitchen"}, ...]
  *                               optional "type" (default from the id's domain) and "room"
  *                               (entities with the same room share one Room screen)
- *   <base>/ui/state/<entity_id> HA -> Nest: {"state":"on","level":60}   level 0..100, optional
+ *   <base>/ui/state/<entity_id> HA -> Nest: {"state":"on","level":60,"dim":true}
+ *                               level 0..100 and dim (light can dim) optional
  *   <base>/ui/weather           HA -> Nest, retained: {"condition":"rainy","temperature":43,
  *                               "unit":"F","high":50,"low":38,"night":false}  (HA condition names)
  *   <base>/ui/forecast          HA -> Nest, retained: {"unit":"F",
@@ -40,6 +41,8 @@ typedef struct {
     int known;      /* a state has been received */
     int on;         /* 1 on/playing, 0 off */
     int level;      /* 0..100, -1 if none */
+    int last_level; /* last level > 0 seen (to restore when turning back on), 0 if none */
+    int dimmable;   /* lights: 0 for on/off-only ("dim":false from HA) */
     char state[16]; /* raw HA state, e.g. "on", "playing", "unavailable" */
 } ui_entity;
 

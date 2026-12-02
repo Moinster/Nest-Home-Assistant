@@ -236,14 +236,18 @@ actions:
                 payload: >-
                   {% set e = repeat.item %}
                   {% set d = e.split('.')[0] %}
-                  {% if d == 'light' %}
+                  {% set modes = state_attr(e, 'supported_color_modes') or [] %}
+                  {% set dim = d != 'light' or modes | reject('eq', 'onoff') | list | count > 0 %}
+                  {% if d == 'light' and not dim %}
+                    {% set lvl = none %}
+                  {% elif d == 'light' %}
                     {% set lvl = ((state_attr(e, 'brightness') or 0) * 100 / 255) | round(0) | int if is_state(e, 'on') else 0 %}
                   {% elif d == 'media_player' and state_attr(e, 'volume_level') is not none %}
                     {% set lvl = (state_attr(e, 'volume_level') * 100) | round(0) | int %}
                   {% else %}
                     {% set lvl = none %}
                   {% endif %}
-                  {{ {'state': states(e), 'level': lvl} | to_json }}
+                  {{ {'state': states(e), 'level': lvl, 'dim': dim} | to_json }}
 
   # Outdoor weather for the home screen (on announce and on weather triggers).
   - if:

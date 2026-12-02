@@ -82,11 +82,14 @@ int ui_model_set_config(ui_model *m, const char *json, size_t len)
             snprintf(e->name, sizeof e->name, "%s", strchr(e->id, '.') + 1);
         e->type = json_get_str(el, ellen, "type", t, sizeof t) == 0 ? type_from_str(t) : type_from_id(e->id);
         e->level = -1;
+        e->dimmable = 1;
         for (i = 0; i < old.n; i++) {
             if (!strcmp(old.e[i].id, e->id)) {
                 e->known = old.e[i].known;
                 e->on = old.e[i].on;
                 e->level = old.e[i].level;
+                e->last_level = old.e[i].last_level;
+                e->dimmable = old.e[i].dimmable;
                 memcpy(e->state, old.e[i].state, sizeof e->state);
                 break;
             }
@@ -188,6 +191,12 @@ int ui_model_set_state(ui_model *m, const char *entity_id, const char *json, siz
             if (lv < 0) lv = 0;
             if (lv > 100) lv = 100;
             e->level = (int)(lv + 0.5);
+            if (e->level > 0) e->last_level = e->level;
+        }
+        {
+            const char *dv;
+            size_t dl;
+            if (json_find(json, len, "dim", &dv, &dl) == 'b') e->dimmable = dl == 4 && !memcmp(dv, "true", 4);
         }
         e->known = 1;
         m->version++;
@@ -198,7 +207,7 @@ int ui_model_set_state(ui_model *m, const char *entity_id, const char *json, siz
 
 int ui_entity_has_level(const ui_entity *e)
 {
-    return e->type == ENT_LIGHT || e->type == ENT_MEDIA;
+    return (e->type == ENT_LIGHT && e->dimmable) || e->type == ENT_MEDIA;
 }
 
 static int cmd(const ui_entity *e, const char *action, int level, char *out, size_t cap)

@@ -70,6 +70,11 @@ static void test_model(void)
     CHECK(ui_model_set_state(&m, "switch.fan", S("off")) == 0 && !m.e[2].on && m.e[2].known, "plain payload");
     CHECK(ui_model_set_state(&m, "media_player.sonos", S("{\"state\":\"playing\",\"level\":250}")) == 0 &&
           m.e[1].on && m.e[1].level == 100, "media clamps level");
+    CHECK(ui_entity_has_level(&m.e[0]), "lights dim by default");
+    CHECK(ui_model_set_state(&m, "light.kitchen", S("{\"state\":\"on\",\"level\":null,\"dim\":false}")) == 0 &&
+          !ui_entity_has_level(&m.e[0]) && m.e[0].on, "plug-style light: on/off only");
+    CHECK(ui_model_set_state(&m, "light.kitchen", S("{\"state\":\"on\",\"level\":64,\"dim\":true}")) == 0 &&
+          ui_entity_has_level(&m.e[0]) && m.e[0].last_level == 64, "dimmable again, last level kept");
     CHECK(ui_model_set_state(&m, "light.unknown", S("{\"state\":\"on\"}")) == -1, "unknown entity ignored");
 
     /* Config refresh keeps states of entities that remain. */
