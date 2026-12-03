@@ -15,7 +15,7 @@ from homeassistant.helpers import device_registry as dr
 
 from .const import CONF_NODE_ID, DOMAIN
 from .hub import NestHub
-from .migrate import migrate_app_entities, migrated
+from .migrate import async_migrate_app_entities, migrated
 
 type NestHubConfigEntry = ConfigEntry[NestHub]
 
@@ -42,7 +42,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: NestHubConfigEntry) -> b
 
     hub = NestHub(hass, node_id, dict(entry.options))
     hub.entry_id = entry.entry_id
-    hub.setup_app_entities(lambda: migrate_app_entities(hass, entry, node_id), migrated(hass, node_id))
+    hub.setup_app_entities(lambda: async_migrate_app_entities(hass, entry, node_id), migrated(hass, node_id))
     await hub.async_start()
     entry.runtime_data = hub
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

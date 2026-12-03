@@ -150,3 +150,68 @@ async def test_removing_the_integration_gives_the_app_its_discovery_back(hass: H
     assert await hass.config_entries.async_remove(entry.entry_id)
     await hass.async_block_till_done()
     assert _flag(mqtt_mock) == ""
+
+
+def _discovery(component: str, obj: str, name: str, extra: dict) -> tuple[str, str]:
+    """A config exactly as the app (0.4.1+) publishes it (app/src/ha.c)."""
+    cfg = {"name": name, "uniq_id": f"nest_ha_{obj}", **extra,
+           "dev": {"ids": ["nest_ha"], "name": "Nest HA Hub (app)", "mf": "Nest (custom firmware)",
+                   "mdl": "Learning Thermostat Gen 2", "sw": "nest-ha 0.4.2"},
+           "avty_t": "nest_ha/nest_ha/status"}
+    return f"homeassistant/{component}/nest_ha/{obj}/config", json.dumps(cfg)
+
+
+APP_DISCOVERY = [
+    _discovery("sensor", "temperature", "Temperature", {"stat_t": "nest_ha/nest_ha/state", "dev_cla": "temperature",
+               "unit_of_meas": "°C", "stat_cla": "measurement", "val_tpl": "{{ value_json.temperature }}"}),
+    _discovery("sensor", "humidity", "Humidity", {"stat_t": "nest_ha/nest_ha/state", "dev_cla": "humidity",
+               "unit_of_meas": "%", "stat_cla": "measurement", "val_tpl": "{{ value_json.humidity }}"}),
+    _discovery("sensor", "light", "Ambient light", {"stat_t": "nest_ha/nest_ha/state", "stat_cla": "measurement",
+               "val_tpl": "{{ value_json.light }}"}),
+    _discovery("binary_sensor", "occupancy", "Occupancy", {"stat_t": "nest_ha/nest_ha/state", "dev_cla": "occupancy",
+               "val_tpl": "{{ value_json.occupancy }}", "pl_on": "ON", "pl_off": "OFF"}),
+    _discovery("event", "ring", "Ring", {"stat_t": "nest_ha/nest_ha/event",
+               "evt_typ": ["rotate_cw", "rotate_ccw", "click", "long_press"]}),
+]
+
+
+async def test_handover_from_live_mqtt_entities(hass: HomeAssistant, mqtt_mock) -> None:
+    """The real order on Brian's HA (2026-12-03): the app's entities are live MQTT entities
+    (made by discovery, with states) when the integration takes them over. Removing their
+    registry entries doesn't drop their states at once, so a new entry made right away got
+    "..._2" ids. The ids must be kept."""
+    for topic, payload in APP_DISCOVERY:
+        async_fire_mqtt_message(hass, topic, payload)
+    async_fire_mqtt_message(hass, "nest_ha/nest_ha/status", "online")
+    async_fire_mqtt_message(hass, "nest_ha/nest_ha/state", STATE)
+    await hass.async_block_till_done()
+    for eid, _domain, _uid in APP_MQTT:
+        assert hass.states.get(eid) is not None, eid           # live MQTT entities
+
+    entry = await _setup(hass)
+    async_fire_mqtt_message(hass, "nest_ha/nest_ha/status", "online")     # retained on a real broker
+    async_fire_mqtt_message(hass, "nest_ha/nest_ha/system/info", _info("handover"))
+    await hass.async_block_till_done()
+    # The app, told "2", clears its discovery.
+    assert _flag(mqtt_mock) == "2"
+    for topic, _payload in APP_DISCOVERY:
+        async_fire_mqtt_message(hass, topic, "")
+    async_fire_mqtt_message(hass, "nest_ha/nest_ha/system/info", _info("integration"))
+    async_fire_mqtt_message(hass, "nest_ha/nest_ha/state", STATE)
+    await hass.async_block_till_done()
+
+    ents = er.async_get(hass)
+    ours = {e.entity_id for e in er.async_entries_for_config_entry(ents, entry.entry_id)}
+    for eid, _domain, _uid in APP_MQTT:
+        e = ents.async_get(eid)
+        assert e is not None and e.platform == DOMAIN, eid
+        assert hass.states.get(eid) is not None and hass.states.get(eid).state != "unavailable", eid
+    assert not [i for i in ours if i.endswith("_2")], ours
+    assert hass.states.get("sensor.nest_ha_hub_app_temperature").state == "26.2"
+    # No empty MQTT device is left behind. (On HA before 2026.10 the app's MQTT device and
+    # ours were one shared device, which keeps our entities.)
+    from homeassistant.helpers import device_registry as dr
+    mqtt_entry = hass.config_entries.async_entries("mqtt")[0]
+    empty = [d for d in dr.async_entries_for_config_entry(dr.async_get(hass), mqtt_entry.entry_id)
+             if not er.async_entries_for_device(ents, d.id, include_disabled_entities=True)]
+    assert empty == []
