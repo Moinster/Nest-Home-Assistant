@@ -3,10 +3,12 @@
 # Docker: Home Assistant does not run on Windows. The image is built on first use.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-IMAGE=nest-ha-hatest
+# The image name carries the Python version: HA 2026.10+ test packages need Python 3.14
+# (on 3.13 pip silently stays on HA 2026.2, which still allowed shared devices).
+IMAGE=nest-ha-hatest-py314
 if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
   docker build -t "$IMAGE" - <<'EOF'
-FROM python:3.13-slim
+FROM python:3.14-slim
 RUN apt-get update && apt-get install -y --no-install-recommends gcc g++ libffi-dev && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir pytest-homeassistant-custom-component
 WORKDIR /work

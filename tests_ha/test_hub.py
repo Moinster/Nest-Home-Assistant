@@ -13,6 +13,7 @@ from pytest_homeassistant_custom_component.common import (
 )
 
 from custom_components.nest_ha_hub.const import DOMAIN
+from custom_components.nest_ha_hub.devices import hub_device
 
 BASE = "nest_ha/nest_ha/ui"
 
@@ -85,8 +86,10 @@ async def test_announce_publishes_everything(hass: HomeAssistant, mqtt_mock) -> 
     await hass.async_block_till_done()
     assert f"{BASE}/entities" in _published(mqtt_mock)
 
-    # One HA device for the Nest, shared with the app's own MQTT discovery.
-    dev = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, "nest_ha")})
+    # The integration's device for the Nest (linked to the app's MQTT device by the shared
+    # ("mqtt", node_id) identifier).
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    dev = hub_device(hass, entry.entry_id, "nest_ha")
     assert dev is not None and ("mqtt", "nest_ha") in dev.identifiers
 
 

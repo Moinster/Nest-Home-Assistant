@@ -128,7 +128,8 @@ mv $NH/nest-ha.x $NH/nest-ha
 check 'boot bogus >/dev/null 2>&1; [ $? -eq 2 ]' "unknown command doesn't fail"
 
 # --- start / restart / updates from HA (rollback) -----------------------------------------
-export NH_PIDFILE=/tmp/nest-ha.pid NH_LOGFILE=/tmp/nest-ha.log
+export NH_PIDFILE=/tmp/nest-ha.pid NH_LOGFILE=/tmp/nest-ha.log NH_LOCK=/tmp/nest-ha-boot.lock
+export NH_MONIT_WAIT_S=1   # no monit here: restart starts it itself after 1 s
 cp $NH/nest-ha /tmp/nest-ha.orig
 # A stand-in app (not exec'ed away, so its command line names it like the real one).
 app() { printf '#!/bin/sh\n# build %s\ntrap "exit 0" TERM\nsleep 300 &\nwait\n' "$1" > "$2"; }
@@ -175,6 +176,7 @@ echo 0.9.1 > $NH/update-pending
 NH_UPDATE_WAIT_S=1 boot restart >/dev/null
 check 'grep -q "build new" /media/scratch/nest-ha/nest-ha' "timer test: new build not started"
 i=0; while [ -e $NH/update-pending ] && [ $i -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
+i=0; while ! grep -q "build old" /media/scratch/nest-ha/nest-ha 2>/dev/null && [ $i -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
 sleep 0.5
 check 'grep -q "build old" $NH/nest-ha && grep -q "build old" /media/scratch/nest-ha/nest-ha && alive' \
       "the timer didn't roll back an update that never connected"
@@ -219,6 +221,38 @@ bash /work/scripts/install.sh > /dev/null 2>&1
 echo '# a later change' >> /etc/init.d/rcS
 bash /work/scripts/uninstall.sh > /dev/null 2>&1
 check '! grep -q "# nest-ha$" /etc/init.d/rcS && grep -q "a later change" /etc/init.d/rcS' "uninstall broke a changed rcS"
+
+# --- no two copies (2026-12-03: monit and an update restart both started one) --------------
+count() { n=0; for d in /proc/[0-9]*; do tr '\0' ' ' < $d/cmdline 2>/dev/null | grep -q "^/bin/sh /media/scratch/nest-ha/nest-ha --backend" && n=$((n + 1)); done; echo $n; }
+app old $NH/nest-ha; rm -f $NH/update-* $NH/nest-ha.prev
+# Two starts at once (monit + something else): one copy.
+boot start >/dev/null & boot start >/dev/null & wait
+check '[ "$(count)" = 1 ]' "two simultaneous starts ran $(count) copies"
+# A copy the pidfile doesn't know about (the old race): start sees it, stop stops both.
+nohup /media/scratch/nest-ha/nest-ha --backend nest > /dev/null 2>&1 &
+sleep 0.3
+check '[ "$(count)" = 2 ]' "test setup: second copy not running"
+out=$(boot start)
+check '[ "$(count)" = 2 ] && printf "%s" "$out" | grep -q "already running"' "start ran a third copy: $out"
+boot stop >/dev/null
+check '[ "$(count)" = 0 ]' "stop left $(count) copies running"
+# The update flow now: the app stages the build and exits; monit's start runs the new
+# build. A start racing with it (the old restart) must neither run a second copy nor roll
+# the fresh update back.
+cp $NH/nest-ha $NH/nest-ha.prev; app new $NH/nest-ha; echo 0.9.2 > $NH/update-pending
+boot start >/dev/null & boot start >/dev/null & wait
+check '[ "$(count)" = 1 ] && grep -q "build new" /media/scratch/nest-ha/nest-ha' "racing starts during an update: $(count) copies"
+check '[ -e $NH/update-pending ] && [ -e $NH/update-trying ] && [ ! -e $NH/update-result ]' \
+      "racing starts rolled back a fresh update: $(cat $NH/update-result 2>&1)"
+rm -f $NH/update-pending $NH/update-trying $NH/nest-ha.prev     # (it confirmed itself)
+boot stop >/dev/null
+# A lock left by a start that died is taken over.
+mkdir -p /tmp/nest-ha-boot.lock && echo 99999 > /tmp/nest-ha-boot.lock/pid
+out=$(boot start)
+check '[ "$(count)" = 1 ] && [ ! -e /tmp/nest-ha-boot.lock ]' "stale lock blocks start: $out"
+boot stop >/dev/null
+cp /tmp/nest-ha.orig $NH/nest-ha
+pkill sleep 2>/dev/null
 
 # --- install --release: a published build instead of this checkout's ----------------------
 W=/tmp/fakeweb

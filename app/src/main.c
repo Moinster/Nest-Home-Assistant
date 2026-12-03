@@ -28,6 +28,7 @@
 #include <linux/input.h>
 #include <math.h>
 #include <signal.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/sysinfo.h>
@@ -265,7 +266,10 @@ static void system_tick(void)
     if (update_get_state() == UPD_RESTART && !g_upd_restarting) {
         g_upd_restarting = 1;
         publish_info();
-        if (update_restart() != 0) LOGE("update: the restart command failed; the new build starts at the next boot");
+        /* Exit; monit starts the staged build (nest-ha-boot start), and only monit does:
+         * a restart through nest-ha-boot raced with monit and ran two copies. */
+        LOGI("update: exiting so monit starts the new build");
+        g_stop = 1;
     }
     if (g_sys_action == SYS_REBOOT) { g_sys_action = SYS_NONE; do_reboot("asked by Home Assistant"); }
     else if (g_sys_action == SYS_STOCK) { g_sys_action = SYS_NONE; do_stock("from Home Assistant"); }
@@ -364,6 +368,22 @@ static int boot_window(const char *dev)
     close(fd);
     printf("%s\n", stock ? "stock" : "nest-ha");
     return stock ? 0 : 1;
+}
+
+/* One nest-ha at a time on the Nest: two copies fight over MQTT (same client id) and the
+ * backplate UART. The kernel drops the lock when the process exits, however it exits. */
+#define INSTANCE_LOCK "/var/run/nest-ha.lock"
+
+static int single_instance(const char *path)
+{
+    int fd = open(path, O_CREAT | O_RDWR, 0644);
+    if (fd < 0) { LOGE("cannot open %s: %s (not checking for another copy)", path, strerror(errno)); return 0; }
+    if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        LOGE("another nest-ha is already running (%s is locked): exiting", path);
+        close(fd);
+        return -1;
+    }
+    return 0;   /* fd stays open: the lock lasts as long as this process */
 }
 
 /* Wait ms milliseconds while keeping the device responsive (used while offline). */
@@ -692,6 +712,7 @@ int main(int argc, char **argv)
 
     be = backend_get(backend_name);
     if (!be) { LOGE("unknown backend %s", backend_name); return 2; }
+    if (g_is_nest && single_instance(INSTANCE_LOCK) != 0) return 1;
     if (be == &backend_nest) backend_nest_config(backplate, bp_force);
     if (be->open(be, input) != 0) return 1;
     if (strcmp(display, "none")) {

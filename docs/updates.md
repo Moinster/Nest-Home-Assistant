@@ -65,12 +65,20 @@ HA                                     Nest (nest-ha)                     nest-h
  │                                        │ run a copy with --version: must say "nest-ha <version>"
  │                                        │ nest-ha → nest-ha.prev, nest-ha.dl → nest-ha
  │                                        │ write update-pending
- │ ◄── system/info: restarting ───────────│ run "nest-ha-boot restart" ──────► stop, start:
+ │ ◄── system/info: restarting ───────────│ exit                          monit: nest-ha-boot start
  │                                        │                                   update-trying + timer
  │                     (new build starts, connects to MQTT)
  │ ◄── system/info: version, "installed" ─│ remove update-pending/-trying (confirmed)
 ```
 
+- **Only monit starts the app.** After staging, the app just exits and monit (5 s cycle)
+  runs `nest-ha-boot start`. Through 0.4.1 the app ran `nest-ha-boot restart` instead,
+  which raced with monit: both started a copy, the second start took the first one's
+  `update-trying` for a crash and rolled back, and two copies ran side by side. Now
+  `nest-ha-boot` takes a lock, finds running copies by scanning `/proc`, and `stop` stops
+  them all, and the app itself refuses to run twice (`flock` on `/var/run/nest-ha.lock`).
+  These fixes reach the Nest with an install from the PC: an update from HA replaces only
+  the app, and 0.4.1 and older still restart the racy way.
 - **Topics.** `nest_ha/<node>/system/cmd` (HA → Nest, never retained, and the Nest ignores
   retained commands) and `nest_ha/<node>/system/info` (Nest → HA, retained).
 - **The download link** is `http://<HA's LAN IP>:<port>/api/nest_ha_hub/firmware/<token>`.

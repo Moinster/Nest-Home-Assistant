@@ -1,7 +1,7 @@
 # Onboarding a Nest
 
-From a stock Nest Learning Thermostat Gen 2 to a Nest running nest-ha, shown in Home
-Assistant as one device. Steps A to C are needed once per Nest. D is needed once per Nest
+From a stock Nest Learning Thermostat Gen 2 to a Nest running nest-ha, set up in Home
+Assistant. Steps A to C are needed once per Nest. D is needed once per Nest
 too: later versions install from Home Assistant ([updates.md](updates.md)).
 
 ## A. Home Assistant, once
@@ -66,9 +66,10 @@ up" below).
 12. HACS → ⋮ → **Custom repositories** → add
     `https://github.com/Moinster/Nest-Home-Assistant` as an **Integration**. Download
     **Nest HA Hub** (the newest release) and restart Home Assistant.
-13. Settings → Devices & services shows **Nest found**. Add it. The integration joins
-    the Nest's device, so there is one device with everything on it: sensors, ring,
-    the App update, Restart and Switch to Nest app, and the diagnostics.
+13. Settings → Devices & services shows **Nest found**. Add it. HA (2026.11 and later)
+    keeps one device per integration, so the Nest shows as two linked devices: the app's
+    (sensors, ring) and the integration's (App update, Restart, Switch to Nest app,
+    diagnostics).
 14. Open **Configure** and pick what the Nest shows: devices, rooms, weather, calendars,
     glance, the order of the screens, and the theme ([integration.md](integration.md)).
 
@@ -91,8 +92,6 @@ Once nest-ha runs, these are left over and can go:
   NoLongerEvil app first keeps it from coming back.
 - **An automation from the old "Nest HA screen" blueprint**, if you used it: the
   integration replaced it.
-- **A second "Nest HA Hub" device** from integration versions before 0.4.1. 0.4.1 moves
-  its entities to the Nest's device and removes it by itself.
 
 The HACS update entity for the integration itself is also called "Nest HA Hub". It's
 HACS's entity, not the Nest's. Rename it (for example to "Nest HA Hub integration") if

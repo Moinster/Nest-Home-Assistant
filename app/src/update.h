@@ -7,7 +7,9 @@
  *   2. checks the size and sha256, then runs a copy in <run dir> with --version, which
  *      must print "nest-ha <version>" (catches a wrong or broken build);
  *   3. keeps the running build as <dir>/nest-ha.prev, moves the new one to <dir>/nest-ha,
- *      writes <dir>/update-pending and asks nest-ha-boot to restart the app.
+ *      writes <dir>/update-pending, and the app exits: monit (the only thing that starts
+ *      it) runs nest-ha-boot start, which starts the new build. The app must not restart
+ *      itself through nest-ha-boot: that raced with monit and ran two copies (0.4.0 -> 0.4.1).
  * The new build confirms itself (update_confirm) once it is connected to MQTT. If it
  * doesn't within a set time, or keeps dying, nest-ha-boot puts nest-ha.prev back and
  * leaves the reason in <dir>/update-result (reported by the next start). */
@@ -30,7 +32,7 @@ typedef enum {
     UPD_IDLE = 0,       /* nothing going on */
     UPD_DOWNLOADING,
     UPD_INSTALLING,     /* checking and staging the download */
-    UPD_RESTART,        /* staged: the caller should run update_restart() now */
+    UPD_RESTART,        /* staged: the caller should exit now (monit starts the new build) */
     UPD_FAILED
 } update_state;
 
@@ -56,10 +58,6 @@ const char *update_state_name(update_state s);
 int  update_progress(void);          /* 0..100 while downloading */
 const char *update_error(void);      /* why the last update failed ("" if it didn't) */
 const char *update_target(void);     /* version being installed ("" if none) */
-
-/* Hand the app over to nest-ha-boot to restart into the staged build. Returns 0 if the
- * restart command was started. */
-int  update_restart(void);
 
 /* After connecting to MQTT: a pending update is confirmed (it works). Writes
  * "installed <version>" to msg and returns 1; returns 0 if nothing was pending. */

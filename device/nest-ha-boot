@@ -45,6 +45,7 @@ LOGGER=${NH_LOGGER:-logger}
 PIDFILE=${NH_PIDFILE:-/var/run/nest-ha.pid}
 LOGFILE=${NH_LOGFILE:-/tmp/nest-ha.log}
 HEALTHY_S=${NH_HEALTHY_S:-120}
+LOCK=${NH_LOCK:-/var/run/nest-ha-boot.lock}
 UPDATE_WAIT_S=${NH_UPDATE_WAIT_S:-120}
 MAX_TRIES=3
 
@@ -59,9 +60,41 @@ copy_run() {
     [ "$(md5sum < "$NH/nest-ha")" = "$(md5sum < "$RUN/nest-ha")" ]
 }
 
-running() {
-    pid=$(cat "$PIDFILE" 2>/dev/null)
-    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && grep -q nest-ha "/proc/$pid/cmdline" 2>/dev/null
+# PIDs of every running nest-ha (the run copy, started with --backend), found by scanning
+# /proc rather than trusting the pidfile: a start can run before another start's pidfile
+# is written (monit and an update restart did that on 2026-12-03 and ran two copies).
+app_pids() {
+    for d in /proc/[0-9]*; do
+        c=$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null) || continue
+        case "$c" in *"$RUN/nest-ha --backend"*) echo "${d#/proc/}" ;; esac
+    done
+}
+
+running() { [ -n "$(app_pids)" ]; }
+
+# start / stop / update-timeout run one at a time: monit, the update timer and a person
+# over ssh can overlap. mkdir is atomic; a lock whose owner is gone is taken over.
+lock() {
+    i=0
+    while ! mkdir "$LOCK" 2>/dev/null; do
+        owner=$(cat "$LOCK/pid" 2>/dev/null)
+        if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then rm -rf "$LOCK"; continue; fi
+        i=$((i + 1))
+        if [ $i -ge 60 ]; then log "$LOCK held for 60 s: taking it over"; rm -rf "$LOCK"; continue; fi
+        sleep 1
+    done
+    echo $$ > "$LOCK/pid"
+}
+
+unlock() { rm -rf "$LOCK"; }
+
+# After a stop: monit starts nest-ha again within a cycle (5 s). Wait for that, and start it
+# here only if monit doesn't (start is locked and checks for a running copy, so the two
+# can't both start one).
+await_start() {
+    i=0
+    while ! running && [ $i -lt "${NH_MONIT_WAIT_S:-15}" ]; do sleep 1; i=$((i + 1)); done
+    running || start
 }
 
 # Put the previous build back (an update didn't work). $1 = why.
@@ -111,6 +144,14 @@ hook() {
 }
 
 start() {
+    lock
+    start_locked
+    rc=$?
+    unlock
+    return $rc
+}
+
+start_locked() {
     if running; then
         log "nest-ha is already running"
         return 0
@@ -121,7 +162,8 @@ start() {
         else
             : > "$NH/update-trying"
             log "starting the update $(cat "$NH/update-pending"): ${UPDATE_WAIT_S} s to connect"
-            ( sleep "$UPDATE_WAIT_S"; [ -e "$NH/update-pending" ] && sh "$0" update-timeout )                 > /dev/null 2>&1 < /dev/null &
+            ( sleep "$UPDATE_WAIT_S"; [ -e "$NH/update-pending" ] && sh "$0" update-timeout ) \
+                > /dev/null 2>&1 < /dev/null &
         fi
     fi
     # The app may have changed since the boot copy (an update or a rollback).
@@ -145,25 +187,39 @@ start() {
 }
 
 stop() {
-    pid=$(cat "$PIDFILE" 2>/dev/null)
-    [ -n "$pid" ] || return 0
-    kill -TERM "$pid" 2>/dev/null
+    lock
+    stop_locked
+    unlock
+}
+
+# Stop every copy (normally one), not only the pidfile's.
+stop_locked() {
+    pids=$(app_pids)
+    [ -n "$pids" ] || { rm -f "$PIDFILE"; return 0; }
+    # shellcheck disable=SC2086
+    kill -TERM $pids 2>/dev/null
     i=0
-    while kill -0 "$pid" 2>/dev/null && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done
-    kill -KILL "$pid" 2>/dev/null
+    while running && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done
+    pids=$(app_pids)
+    # shellcheck disable=SC2086
+    [ -z "$pids" ] || kill -KILL $pids 2>/dev/null
     rm -f "$PIDFILE"
 }
 
+# Stop it and let monit start it again (the app no longer calls this for updates: it just
+# exits, see app/src/update.h).
 restart() {
     stop
-    start
+    await_start
 }
 
 update_timeout() {
-    [ -e "$NH/update-pending" ] || return 0
-    stop
+    lock
+    if [ ! -e "$NH/update-pending" ]; then unlock; return 0; fi
+    stop_locked
     rollback "it didn't connect to Home Assistant within ${UPDATE_WAIT_S} s"
-    start
+    unlock
+    await_start
 }
 
 fallback() {
@@ -178,8 +234,8 @@ status() {
     for f in boot-stock stock-once boot-tries update-pending update-trying update-result; do
         [ -e "$NH/$f" ] && echo "$f: $(cat "$NH/$f" 2>/dev/null)"
     done
-    pid=$(cat "$PIDFILE" 2>/dev/null)
-    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && echo "nest-ha running (pid $pid)"
+    pids=$(app_pids)
+    [ -n "$pids" ] && echo "nest-ha running (pid $(echo $pids))"
     return 0
 }
 
