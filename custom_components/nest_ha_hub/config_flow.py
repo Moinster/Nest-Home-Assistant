@@ -61,6 +61,7 @@ from .const import (
     TOKEN_GLANCE,
     TOPIC_PREFIX,
 )
+from .devices import hub_device
 from .payloads import default_order, move_screen, resolve_order, valid_hex
 
 NODE_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -213,7 +214,7 @@ class NestHubOptionsFlow(OptionsFlow):
         device, or on a device named like it (the HA device of the same Nest)."""
         devs = dr.async_get(self.hass)
         node_id = self.config_entry.data.get(CONF_NODE_ID)
-        hub = devs.async_get_device(identifiers={(DOMAIN, node_id)}) if node_id else None
+        hub = hub_device(self.hass, self.config_entry.entry_id, node_id) if node_id else None
         names = {self.config_entry.title.strip().lower()}
         if hub:
             names |= {n.strip().lower() for n in (hub.name, hub.name_by_user) if n}

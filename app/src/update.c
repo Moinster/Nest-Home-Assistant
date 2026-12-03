@@ -506,14 +506,6 @@ const char *update_state_name(update_state s)
     }
 }
 
-int update_restart(void)
-{
-    char cmd[400];
-    snprintf(cmd, sizeof cmd, "nohup sh '%s/nest-ha-boot' restart >/dev/null 2>&1 </dev/null &", U.dir);
-    LOGI("update: %s", cmd);
-    return system(cmd) == 0 ? 0 : -1;
-}
-
 static int read_first_line(const char *p, char *out, size_t cap)
 {
     FILE *f = fopen(p, "r");
