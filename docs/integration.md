@@ -91,9 +91,12 @@ retained topic `nest_ha/<node>/system/integration`:
    then shows as two linked devices until the App update.
 3. The integration moves each of the app's MQTT entities to itself **under the same entity
    id**: history, statistics, automations and dashboards carry on. Your own name, icon,
-   area, labels, aliases and display precision come along. Then it publishes `2`.
+   area, labels, aliases and display precision come along. (The live MQTT entities need a
+   moment to let go of their ids after their registry entries are removed; the integration
+   waits for that, otherwise HA hands out `..._2` ids.) Then it publishes `2`.
 4. The app clears its discovery (empty retained configs), reports `"entities":
-   "integration"`, and HA removes the app's MQTT device. From then on the app publishes no
+   "integration"`, and the integration removes the app's MQTT device, now empty (MQTT
+   doesn't, because its entities were gone before their configs). From then on the app publishes no
    discovery at all, and on later starts it waits for the retained flag before deciding.
 
 Removing the integration clears the flag, and the app's own discovery comes back.

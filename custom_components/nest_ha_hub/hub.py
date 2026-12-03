@@ -17,7 +17,7 @@ import asyncio
 import json
 import logging
 from datetime import timedelta
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 
 from homeassistant.components import mqtt
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
@@ -35,6 +35,7 @@ from homeassistant.util import dt as dt_util
 
 from . import payloads as P
 from .devices import hub_device
+from .migrate import remove_empty_app_device
 from .const import (
     CALENDAR_DAYS,
     CONF_CALENDARS,
@@ -95,7 +96,9 @@ class NestHub:
         # it handed them over (info "entities": "integration", 0.4.3+) or a previous run did.
         self.app_entities = False
         self._app_entity_cbs: list[Callable[[], None]] = []
-        self._take_over: Callable[[], None] | None = None
+        self._take_over: Callable[[], Awaitable[Any]] | None = None
+        self._taking_over = False
+        self._app_device_checked = False
         self.entry_id: str | None = None      # set by __init__ (for the device's app version)
         self._sw: str | None = None
         self._unsubs: list[Any] = []
@@ -309,6 +312,10 @@ class NestHub:
             if dev is not None:
                 dr.async_get(self.hass).async_update_device(dev.id, sw_version=f"nest-ha {self._sw}")
         self._maybe_take_over()
+        if self.app_entities and info.get("entities") == "integration" and not self._app_device_checked:
+            # The app has cleared its discovery: its MQTT device is empty now.
+            self._app_device_checked = True
+            remove_empty_app_device(self.hass, self.node_id)
         async_dispatcher_send(self.hass, self.signal)
 
     async def async_set_present(self, present: bool) -> None:
@@ -319,7 +326,7 @@ class NestHub:
     # ---- the app's entities (sensors, occupancy, ring) ----
 
     @callback
-    def setup_app_entities(self, take_over: Callable[[], None], already: bool) -> None:
+    def setup_app_entities(self, take_over: Callable[[], Awaitable[Any]], already: bool) -> None:
         """take_over moves the app's MQTT entities to us (migrate.py); already = a previous
         run did. Platforms register with on_app_entities() and add theirs when it happens."""
         self._take_over = take_over
@@ -335,17 +342,26 @@ class NestHub:
 
     @callback
     def _maybe_take_over(self) -> None:
-        if self.app_entities or not self.info or self.info.get("entities") not in ("handover", "integration"):
+        if (self.app_entities or self._taking_over or not self.info
+                or self.info.get("entities") not in ("handover", "integration")):
             return
-        # The app (0.4.3+) still has its MQTT entities: move them to us first (same entity
-        # ids), then tell it to clear its discovery.
-        if self._take_over:
-            self._take_over()
+        self._taking_over = True
+        self._run(self._async_take_over())
+
+    async def _async_take_over(self) -> None:
+        """The app (0.4.3+) still has its MQTT entities: move them to us first (same entity
+        ids; the live MQTT entities have to let go of them, so this waits a moment), add
+        ours, then tell the app to clear its discovery."""
+        try:
+            if self._take_over:
+                await self._take_over()
+        finally:
+            self._taking_over = False
         self.app_entities = True
-        self._run(self.async_set_present(True))
         cbs, self._app_entity_cbs = self._app_entity_cbs, []
         for add in cbs:
             add()
+        await self.async_set_present(True)
 
     @callback
     def _on_state_msg(self, msg: mqtt.ReceiveMessage) -> None:
