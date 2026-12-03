@@ -67,17 +67,33 @@ typedef struct {
     ui_model *model;
     const char *ui_prefix;   /* "<base>/ui/" */
     const char *sys_cmd;     /* "<base>/system/cmd": commands from HA (restart, update, ...) */
+    const char *integ;       /* "<base>/system/integration": retained "1" while the integration is set up */
     mqtt_client *mc;
 } msg_ctx;
 
 static void on_sys_cmd(const char *payload, size_t len);
 static void system_tick(void);
 
+/* The Nest HA Hub integration announces itself (retained) on <base>/system/integration:
+ *   "1"  it is set up and ready to take over the app's entities (sensors, occupancy, ring)
+ *        on its own device: the app keeps its discovery for now and reports "handover",
+ *        so the integration can move the MQTT entities (keeping their entity ids) first;
+ *   "2"  it has taken them over: the app publishes no discovery and clears what it had;
+ *   ""   no integration: the app's own discovery makes them, as before.
+ * -1 = not heard yet. */
+static int g_integration = -1;
+static int g_integ_changed;
+
 static void on_msg(const char *topic, const char *payload, size_t len, void *ctx)
 {
     msg_ctx *mx = (msg_ctx *)ctx;
     size_t pl = strlen(mx->ui_prefix);
     LOGD("rx %s: %.*s", topic, (int)len, payload);
+    if (!strcmp(topic, mx->integ)) {
+        int v = len == 1 && payload[0] == '2' ? 2 : len > 0 && !(len == 1 && payload[0] == '0') ? 1 : 0;
+        if (v != g_integration) { g_integration = v; g_integ_changed = 1; }
+        return;
+    }
     if (!strcmp(topic, mx->sys_cmd)) {
         /* Never act on a retained command: it would come back after every reconnect. */
         if (mx->mc && mx->mc->last_retain) LOGI("system: ignoring a retained command");
@@ -181,9 +197,9 @@ static int publish_info(void)
     json_put_str(err, sizeof err, us == UPD_FAILED ? update_error() : "");
     json_put_str(note, sizeof note, g_upd_note);
     snprintf(js, sizeof js,
-             "{\"version\":\"%s\",\"next_boot\":\"%s\",\"uptime\":%ld,\"app_uptime\":%ld,"
+             "{\"version\":\"%s\",\"next_boot\":\"%s\",\"entities\":\"%s\",\"uptime\":%ld,\"app_uptime\":%ld,"
              "\"update\":{\"state\":\"%s\",\"progress\":%d,\"target\":%s,\"error\":%s,\"result\":%s}}",
-             NEST_HA_VERSION, stock_next_boot() ? "stock" : "nest-ha", up,
+             NEST_HA_VERSION, stock_next_boot() ? "stock" : "nest-ha", g_integration == 2 ? "integration" : g_integration == 1 ? "handover" : "app", up,
              (mqtt_now_ms() - g_start_ms) / 1000, update_state_name(us), update_progress(), tgt, err, note);
     return mqtt_publish(g_mc, g_info_topic, js, 1);
 }
@@ -386,6 +402,12 @@ static int single_instance(const char *path)
     return 0;   /* fd stays open: the lock lasts as long as this process */
 }
 
+/* The app's own MQTT discovery, or none while the integration owns the entities. */
+static int sync_discovery(mqtt_client *c, ha_ctx *h)
+{
+    return g_integration == 2 ? ha_clear_discovery(c, h) : ha_publish_discovery(c, h);
+}
+
 /* Wait ms milliseconds while keeping the device responsive (used while offline). */
 static void local_wait(backend *be, long ms)
 {
@@ -425,7 +447,7 @@ static int screenshots(const char *dir)
     size_t i;
     int rc = 0;
 
-    s.temperature_c = 22.76; s.humidity_pct = 43.4; s.light = NAN; s.occupancy = 1;
+    s.temperature_c = 22.76; s.humidity_pct = 43.4; s.light = NAN; s.occupancy = 1; s.backplate = -1;
     ui_set_sensors(&s);
     ui_set_model(&g_model);
     ui_service();
@@ -650,7 +672,7 @@ int main(int argc, char **argv)
     mqtt_client mc;
     mqtt_opts mo;
     msg_ctx mx;
-    char ui_prefix[192], ui_sub[200], cmd_topic[200], sys_topic[200];
+    char ui_prefix[192], ui_sub[200], cmd_topic[200], sys_topic[200], integ_topic[200];
     struct sigaction sa;
 
     for (i = 1; i < argc; i++) {
@@ -736,11 +758,13 @@ int main(int argc, char **argv)
     snprintf(ui_sub, sizeof ui_sub, "%s/ui/#", ha.base);
     snprintf(cmd_topic, sizeof cmd_topic, "%s/ui/cmd", ha.base);
     snprintf(sys_topic, sizeof sys_topic, "%s/system/cmd", ha.base);
+    snprintf(integ_topic, sizeof integ_topic, "%s/system/integration", ha.base);
     snprintf(g_info_topic, sizeof g_info_topic, "%s/system/info", ha.base);
     memset(&mx, 0, sizeof mx);
     mx.model = &g_model;
     mx.ui_prefix = ui_prefix;
     mx.sys_cmd = sys_topic;
+    mx.integ = integ_topic;
     mx.mc = &mc;
     g_start_ms = mqtt_now_ms();
     update_init(NULL, NULL, host);
@@ -770,14 +794,28 @@ int main(int argc, char **argv)
             local_wait(be, 5000);
             continue;
         }
-        if (ha_publish_discovery(&mc, &ha) != 0 || ha_publish_online(&mc, &ha) != 0) {
-            mqtt_disconnect(&mc);
-            local_wait(be, 5000);
-            continue;
-        }
         mqtt_subscribe(&mc, "homeassistant/status"); /* re-announce when HA restarts */
         mqtt_subscribe(&mc, ui_sub);                 /* entities + states for the screen */
         mqtt_subscribe(&mc, sys_topic);              /* restart / Nest app / update from HA */
+        mqtt_subscribe(&mc, integ_topic);            /* is the Nest HA Hub integration there? */
+        /* Retained messages, the integration's flag among them, come right after the
+         * subscriptions: wait for them briefly so the app doesn't announce entities the
+         * integration owns. */
+        {
+            long until = mqtt_now_ms() + 1500;
+            int lost = 0;
+            while (!g_stop && !lost && mqtt_now_ms() < until) {
+                input_event ev;
+                local_tick(be, &ev);
+                lost = mqtt_loop(&mc, 20) != 0;
+            }
+            g_integ_changed = 0;
+            if (lost || sync_discovery(&mc, &ha) != 0 || ha_publish_online(&mc, &ha) != 0) {
+                mqtt_disconnect(&mc);
+                local_wait(be, 5000);
+                continue;
+            }
+        }
         g_mc = &mc;
         /* Connected: if this is a fresh update, it works; nest-ha-boot won't roll it back. */
         if (g_is_nest && update_confirm(g_upd_note, sizeof g_upd_note)) { /* reported below */ }
@@ -787,9 +825,17 @@ int main(int argc, char **argv)
             input_event ev;
             char cmd[256];
             long now = mqtt_now_ms();
+            if (g_integ_changed) {
+                g_integ_changed = 0;
+                LOGI("ha: Nest HA Hub integration: %s", g_integration == 2 ? "owns the entities" :
+                     g_integration == 1 ? "taking over the entities" : "not there");
+                if (sync_discovery(&mc, &ha) != 0) break;
+                g_info_dirty = 1;
+                last_pub = 0;
+            }
             if (mx.rediscover) {
                 mx.rediscover = 0;
-                if (ha_publish_discovery(&mc, &ha) != 0 || ha_publish_online(&mc, &ha) != 0) break;
+                if (sync_discovery(&mc, &ha) != 0 || ha_publish_online(&mc, &ha) != 0) break;
                 g_info_dirty = 1;
                 last_pub = 0; /* push fresh state too */
             }

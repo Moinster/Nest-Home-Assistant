@@ -83,6 +83,26 @@ int ha_publish_discovery(mqtt_client *c, ha_ctx *h)
     return rc ? -1 : 0;
 }
 
+/* Every config the app has ever published (incl. the old lx sensor). */
+static const struct { const char *component, *obj; } CONFIGS[] = {
+    { "sensor", "temperature" }, { "sensor", "humidity" }, { "sensor", "light" },
+    { "sensor", "illuminance" }, { "binary_sensor", "occupancy" }, { "event", "ring" },
+};
+
+int ha_clear_discovery(mqtt_client *c, ha_ctx *h)
+{
+    char topic[256];
+    size_t i;
+    int rc = 0;
+    for (i = 0; i < sizeof CONFIGS / sizeof CONFIGS[0]; i++) {
+        snprintf(topic, sizeof topic, "%s/%s/%s/%s/config", h->discovery_prefix, CONFIGS[i].component,
+                 h->node_id, CONFIGS[i].obj);
+        rc |= mqtt_publish(c, topic, "", 1);
+    }
+    LOGI("ha: discovery cleared (the Nest HA Hub integration owns the entities)");
+    return rc ? -1 : 0;
+}
+
 /* NaN/Inf test on the bit pattern: the Nest's 2008 ARM toolchain's isnan() let a NaN
  * through, which printed "nan" and made HA drop the whole (now invalid) JSON. */
 static int not_finite(double v)
@@ -102,13 +122,14 @@ int ha_publish_state(mqtt_client *c, ha_ctx *h, const sensor_state *s)
 {
     char topic[192], payload[256], t[32], hu[32], lx[32];
     const char *occ = s->occupancy < 0 ? "null" : (s->occupancy ? "\"ON\"" : "\"OFF\"");
+    const char *bp = s->backplate < 0 ? "null" : (s->backplate ? "true" : "false");
     fmt_num(t, sizeof t, s->temperature_c, 1);
     fmt_num(hu, sizeof hu, s->humidity_pct, 0);
     fmt_num(lx, sizeof lx, s->light, 0);
     snprintf(topic, sizeof topic, "%s/state", h->base);
     snprintf(payload, sizeof payload,
-             "{\"temperature\":%s,\"humidity\":%s,\"light\":%s,\"occupancy\":%s}",
-             t, hu, lx, occ);
+             "{\"temperature\":%s,\"humidity\":%s,\"light\":%s,\"occupancy\":%s,\"backplate\":%s}",
+             t, hu, lx, occ, bp);
     return mqtt_publish(c, topic, payload, 1);
 }
 
