@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 256" width="1200" height="256">
+  <!-- Nest HA Hub logo (light backgrounds): icon.svg and the name. scripts/brand.sh embeds the
+       icon in place of the <image> and trims the result. -->
+  <image href="icon.svg" x="0" y="0" width="256" height="256"/>
+  <text x="288" y="166" font-family="DejaVu Sans, sans-serif" font-weight="bold" font-size="104" fill="#1d2430">Nest HA Hub</text>
+</svg>
