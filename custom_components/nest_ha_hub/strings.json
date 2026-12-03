@@ -100,5 +100,35 @@
         "custom": "Custom..."
       }
     }
+  },
+  "entity": {
+    "button": {
+      "restart": {
+        "name": "Restart"
+      },
+      "nest_app": {
+        "name": "Switch to Nest app"
+      }
+    },
+    "sensor": {
+      "app_version": {
+        "name": "App version"
+      },
+      "boot_mode": {
+        "name": "Boot mode",
+        "state": {
+          "nest_ha": "Nest HA",
+          "nest_app": "Nest app"
+        }
+      },
+      "last_boot": {
+        "name": "Last boot"
+      }
+    },
+    "update": {
+      "app": {
+        "name": "App"
+      }
+    }
   }
 }

@@ -116,7 +116,7 @@ if ! awk -v l='$HOOK_LINE' '/^\\\$\\{INITDIR\\}\/nestlabs start/ { if (prev == l
     chmod 755 /etc/init.d/rcS.nest-ha
     mv -f /etc/init.d/rcS.nest-ha /etc/init.d/rcS
 fi
-rm -f boot-stock stock-once boot-tries
+rm -f boot-stock stock-once boot-tries update-pending update-trying
 sync
 echo "--- /etc/init.d/rcS (end)"; tail -6 /etc/init.d/rcS
 EOF

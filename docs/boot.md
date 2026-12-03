@@ -84,8 +84,12 @@ What install puts on the Nest:
 Every copy is checked (md5) before anything is switched over. The new `rcS` is checked
 with `sh -n` before it replaces the old one.
 
+Later updates of the app can come from Home Assistant instead (the integration's update
+entity, with automatic rollback): see [updates.md](updates.md).
+
 ## Getting back to the Nest's own app
 
+- **Switch to Nest app** button in Home Assistant (does the same as the next item).
 - **Settings › Nest app** on the Nest: click, then click again to confirm. It sets `boot-stock` and reboots. nest-ha stays installed, and `scripts/install.sh` switches it back on.
 - **Click the ring 3 times at boot:** the stock app for that boot. About 25 s after the
   Nest powers on, the screen shows "Click the ring 3 times for the Nest app" with three
