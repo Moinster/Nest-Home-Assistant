@@ -109,7 +109,7 @@ int main(int argc, char **argv)
     pump(100);
     CHECK(tx_count[0xff] == 1, "driver sent %u RESET frames", tx_count[0xff]);
     backend_nest.poll_sensors(&backend_nest, &s);
-    CHECK(isnan(s.temperature_c) && s.occupancy == -1, "no data before handshake");
+    CHECK(isnan(s.temperature_c) && isnan(s.light) && s.occupancy == -1, "no data before handshake");
 
     /* Backplate answers with a banner and its wire table. */
     bp_tx(0x0001, (const uint8_t *)"4.2.8 2019-04-03 17:36:54 K", 27);
@@ -136,6 +136,8 @@ int main(int argc, char **argv)
     CHECK(fabs(s.temperature_c - 23.41) < 1e-6 && fabs(s.humidity_pct - 57.7) < 1e-6,
           "sensors %.2f C %.1f %%", s.temperature_c, s.humidity_pct);
     CHECK(s.occupancy == 1, "occupancy from PIR/near-PIR (%d)", s.occupancy);
+    /* Ambient light: the raw visible count from the last MSG_ALS (1/s). */
+    CHECK(!isnan(s.light) && s.light >= 0 && s.light < 65536, "ambient light %.0f", s.light);
 
     /* Far-field PIR motion (someone walking up, out of near-PIR range) wakes the screen. */
     pump(1600);

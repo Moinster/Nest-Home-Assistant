@@ -77,6 +77,9 @@ Roadmap and decisions: [docs/PLAN.md](docs/PLAN.md).
 
 ## Getting started
 
+**New Nest:** the whole path, from flashing to one device in Home Assistant, is in
+[docs/onboarding.md](docs/onboarding.md). The steps below are for development.
+
 1. **Flash NoLongerEvil** and get SSH: [docs/02-flashing.md](docs/02-flashing.md)
    (follow the NoLongerEvil project for the flashing itself).
 2. **Build** (on the PC, no native compiler needed; everything runs in Docker with the

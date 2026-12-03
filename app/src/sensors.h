@@ -6,7 +6,7 @@
 typedef struct {
     double temperature_c; /* NaN if unavailable */
     double humidity_pct;  /* NaN if unavailable */
-    double illuminance_lx;/* NaN if unavailable */
+    double light;         /* ambient light, raw visible count (no lux calibration); NaN if unavailable */
     int occupancy;        /* 1 = motion/presence, 0 = clear, -1 = unknown */
 } sensor_state;
 

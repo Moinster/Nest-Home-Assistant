@@ -1495,7 +1495,7 @@ int ui_open(const char *display, int fahrenheit)
     if (disp_open(display) != 0) return -1;
     U.fahrenheit = fahrenheit;
     U.focus = -1;
-    U.sensors.temperature_c = U.sensors.humidity_pct = U.sensors.illuminance_lx = NAN;
+    U.sensors.temperature_c = U.sensors.humidity_pct = U.sensors.light = NAN;
     U.sensors.occupancy = -1;
     build();
     U.open = 1;

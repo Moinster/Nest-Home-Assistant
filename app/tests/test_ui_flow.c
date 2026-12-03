@@ -52,7 +52,7 @@ int main(void)
     CHECK(ui_open("sim", 1) == 0, "ui_open");
     ui_model_init(&m);
     ui_set_model(&m);
-    s.temperature_c = 21.0; s.humidity_pct = 40; s.illuminance_lx = NAN; s.occupancy = 0;
+    s.temperature_c = 21.0; s.humidity_pct = 40; s.light = NAN; s.occupancy = 0;
     ui_set_sensors(&s);
     ui_service();
 

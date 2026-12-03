@@ -350,7 +350,8 @@ static int nest_poll(backend *b, sensor_state *out)
 
     out->temperature_c = p->st.temp_c;
     out->humidity_pct = p->st.rh_pct;
-    out->illuminance_lx = NAN; /* ALS gives raw IR/visible counts; no lux calibration yet */
+    /* ALS: raw visible counts (1/s from the backplate); not lux, there is no calibration. */
+    out->light = p->bp_link == BPS_RUN && p->st.als_seq ? (double)p->st.als_vis : NAN;
     if (p->bp_link != BPS_RUN) out->occupancy = -1;
     else out->occupancy = (p->last_motion_ms && now - p->last_motion_ms < OCCUPANCY_HOLD_MS) ? 1 : 0;
 
