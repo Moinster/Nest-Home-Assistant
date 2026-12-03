@@ -1429,6 +1429,7 @@ static int wake(void)
 {
     int was_off = disp_backlight_pct() == 0;
     U.last_input_ms = now_ms();
+    if (was_off) disp_wake();
     disp_backlight(BL_ACTIVE);
     return was_off;
 }
@@ -1437,6 +1438,7 @@ void ui_on_presence(void)
 {
     if (!U.open) return;
     if (disp_backlight_pct() < BL_ACTIVE) {
+        if (disp_backlight_pct() == 0) disp_wake();
         disp_backlight(BL_ACTIVE);
         U.last_input_ms = now_ms() - IDLE_DIM_MS + 10000; /* stay lit ~10 s, then dim again */
     }

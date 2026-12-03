@@ -6,6 +6,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fb.h>
+#include <linux/kd.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,6 +28,26 @@ static size_t g_fb_len;
 static unsigned g_line_len;      /* bytes per line (fb) */
 static uint32_t *g_shadow;       /* full-screen copy: sim display, and source for screenshots */
 static int g_bl_pct = 100, g_bl_max = 120, g_is_fb;
+static int g_tty_fd = -1;        /* the Linux console on the same framebuffer (fb) */
+
+/* Take the framebuffer away from the Linux text console (fbcon), as the stock app
+ * nlclient does. Left in text mode, the console blanks the panel after 10 minutes
+ * without a key press (consoleblank=600) -- the backlight then comes on over a blank
+ * panel, so motion seemed not to wake the screen -- and when a click unblanks it, it
+ * repaints its own (black) text screen over ours: the home screen came back without
+ * the weather, only the redrawn labels showing as boxes (2026-12-03 overnight test). */
+static void console_graphics(void)
+{
+    static const char *ttys[] = { "/dev/tty0", "/dev/tty1" };
+    static const char no_blank[] = "\033[9;0]\033[?25l";   /* setterm -blank 0, cursor off */
+    size_t i;
+    for (i = 0; i < sizeof ttys / sizeof ttys[0] && g_tty_fd < 0; i++)
+        g_tty_fd = open(ttys[i], O_RDWR | O_NOCTTY | O_NONBLOCK);
+    if (g_tty_fd < 0) { LOGE("disp: no console tty (%s); it may blank the screen", strerror(errno)); return; }
+    if (write(g_tty_fd, no_blank, sizeof no_blank - 1) < 0) LOGE("disp: console blank off: %s", strerror(errno));
+    if (ioctl(g_tty_fd, KDSETMODE, KD_GRAPHICS)) LOGE("disp: KDSETMODE: %s", strerror(errno));
+    else LOGI("disp: console in graphics mode");
+}
 
 static void flush_cb(lv_disp_drv_t *drv, const lv_area_t *a, lv_color_t *px)
 {
@@ -63,6 +84,7 @@ static int fb_open(const char *dev)
         v.yoffset = 0;
         if (ioctl(g_fb_fd, FBIOPAN_DISPLAY, &v)) LOGE("disp: pan: %s", strerror(errno));
     }
+    console_graphics();
     ioctl(g_fb_fd, FBIOBLANK, FB_BLANK_UNBLANK);
     {
         FILE *fm = fopen(BACKLIGHT_DIR "/max_brightness", "r");
@@ -108,6 +130,14 @@ void disp_backlight(int pct)
 }
 
 int disp_backlight_pct(void) { return g_bl_pct; }
+
+void disp_wake(void)
+{
+    if (g_fb_fd >= 0) ioctl(g_fb_fd, FBIOBLANK, FB_BLANK_UNBLANK);
+    lv_obj_invalidate(lv_scr_act());
+}
+
+uint32_t *disp_pixels(void) { return g_shadow; }
 
 /* --- PNG writer (stored deflate blocks, so no zlib needed) --- */
 
@@ -188,6 +218,7 @@ void disp_close(void)
 {
     if (g_fb) munmap(g_fb, g_fb_len);
     if (g_fb_fd >= 0) close(g_fb_fd);
+    if (g_tty_fd >= 0) close(g_tty_fd);
     g_fb = NULL;
-    g_fb_fd = -1;
+    g_fb_fd = g_tty_fd = -1;
 }
