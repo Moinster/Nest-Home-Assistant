@@ -27,7 +27,7 @@ static uint8_t *g_fb;            /* mapped framebuffer (fb) */
 static size_t g_fb_len;
 static unsigned g_line_len;      /* bytes per line (fb) */
 static uint32_t *g_shadow;       /* full-screen copy: sim display, and source for screenshots */
-static int g_bl_pct = 100, g_bl_max = 120, g_is_fb;
+static int g_bl_pct = -1, g_bl_max = 120, g_is_fb;
 static int g_tty_fd = -1;        /* the Linux console on the same framebuffer (fb) */
 
 /* Take the framebuffer away from the Linux text console (fbcon), as the stock app

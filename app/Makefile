@@ -63,13 +63,18 @@ TEST_SET := $(BUILD)/test_settings
 $(TEST_SET): tests/test_settings.c src/settings.c src/net.c src/websetup.c src/*.h | $(BUILD)
 	$(CC) $(CFLAGS) $(INC) tests/test_settings.c src/settings.c src/net.c src/websetup.c -o $@
 
-test: $(TEST) $(TEST_LINK) $(TEST_UI) $(TEST_FLOW) $(TEST_RING) $(TEST_SET)
+TEST_BOOTWIN := $(BUILD)/test_bootwin
+$(TEST_BOOTWIN): tests/test_bootwin.c src/bootwin.c src/bootwin.h | $(BUILD)
+	$(CC) $(CFLAGS) $(INC) tests/test_bootwin.c src/bootwin.c -o $@ -lrt
+
+test: $(TEST) $(TEST_LINK) $(TEST_UI) $(TEST_FLOW) $(TEST_RING) $(TEST_SET) $(TEST_BOOTWIN)
 	./$(TEST) tests/fixtures
 	./$(TEST_LINK) tests/fixtures
 	./$(TEST_UI)
 	./$(TEST_FLOW)
 	./$(TEST_RING)
 	./$(TEST_SET)
+	./$(TEST_BOOTWIN)
 
 # Render every screen with sample data (headless) to $(SHOTS)/*.png
 SHOTS ?= $(BUILD)/screenshots

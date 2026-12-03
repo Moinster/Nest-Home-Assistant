@@ -107,6 +107,19 @@ out=$(boot fallback)
 check 'printf "%s" "$out" | grep -q REBOOT && [ -e $NH/stock-once ]' "fallback doesn't mark stock-once + reboot"
 rm -f $NH/stock-once
 
+# Ring clicked 3 times in the boot window: a stand-in app answers --boot-window with 0.
+cp $NH/nest-ha $NH/nest-ha.real
+printf '#!/bin/sh\n[ "$1" = --boot-window ] && exit 0\nexit 1\n' > $NH/nest-ha
+rm -f $NH/boot-tries
+out=$(boot hook)
+check '! printf "%s" "$out" | grep -q MOUNT && printf "%s" "$out" | grep -q "clicked 3 times"' \
+      "clicks in the boot window don't pick the stock app: $out"
+check '[ ! -e $NH/boot-stock ] && [ ! -e $NH/boot-tries ]' "boot-window choice isn't for this boot only"
+printf '#!/bin/sh\n[ "$1" = --boot-window ] && exit 1\nexit 1\n' > $NH/nest-ha
+out=$(boot hook)
+check 'printf "%s" "$out" | grep -q MOUNT' "no clicks, yet no nest-ha boot: $out"
+mv -f $NH/nest-ha.real $NH/nest-ha
+
 mv $NH/nest-ha $NH/nest-ha.x
 out=$(boot hook)
 check '! printf "%s" "$out" | grep -q MOUNT' "hook mounts without the app"

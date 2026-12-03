@@ -20,7 +20,7 @@
 # Stock nlclient is used for a boot when:
 #   - boot-stock exists ("Switch back to Nest app" in Settings, or by hand: persistent)
 #   - stock-once exists (left by fallback: this boot only)
-#   - the ring is held down (click) while the Nest boots
+#   - the ring is clicked 3 times while the boot screen asks (a 5 s window, see docs/boot.md)
 #   - nest-ha didn't stay up for 2 minutes on the last 3 boots (then boot-stock is set)
 # Stock nlclient is never touched: its monit rule (and its 5-restarts -> recovery /
 # factory-reset path) only exists on stock boots, where nlclient runs as usual.
@@ -56,8 +56,8 @@ hook() {
         mv -f "$RUN/nest-ha.new" "$RUN/nest-ha" || stock "can't copy the app to $RUN"
     [ "$(md5sum < "$NH/nest-ha")" = "$(md5sum < "$RUN/nest-ha")" ] || stock "copy in $RUN is corrupt"
     cp "$NH/nestlabs-stub" "$RUN/nestlabs" && chmod 755 "$RUN/nestlabs" || stock "can't copy the nestlabs stand-in"
-    if "$RUN/nest-ha" --boot-check-click >/dev/null 2>&1; then
-        stock "the ring was held during boot"
+    if "$RUN/nest-ha" --boot-window >/dev/null 2>&1; then
+        stock "the ring was clicked 3 times at boot"
     fi
     tries=$(cat "$NH/boot-tries" 2>/dev/null)
     case "$tries" in ''|*[!0-9]*) tries=0 ;; esac
