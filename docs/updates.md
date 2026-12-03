@@ -23,8 +23,7 @@ A Nest running nest-ha 0.3.x or older doesn't understand update commands. HA the
 ([boot.md](boot.md)):
 
 ```bash
-scripts/build-arm.sh
-scripts/install.sh --reboot
+scripts/install.sh --release latest --reboot    # or build your own: scripts/build-arm.sh, then without --release
 ```
 
 After that, HA does the updates. No ssh keys and no passwords are involved: the Nest

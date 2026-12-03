@@ -136,7 +136,7 @@ start() {
     : > "$LOGFILE"
     # shellcheck disable=SC2086
     nohup "$RUN/nest-ha" --backend nest --backplate /dev/ttyO2 --display fb \
-        --node-id "${NEST_HA_NODE_ID:-nest_ha}" --name "${NEST_HA_NAME:-Nest HA Hub (app)}" \
+        --node-id "${NEST_HA_NODE_ID:-nest_ha}" --name "${NEST_HA_NAME:-Nest HA Hub}" \
         --interval 30 ${NEST_HA_ARGS} >> "$LOGFILE" 2>&1 < /dev/null &
     echo $! > "$PIDFILE"
     # Stayed up for a while: this install works, reset the boot counter.

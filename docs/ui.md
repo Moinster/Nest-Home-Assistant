@@ -279,5 +279,5 @@ backlight off also redraws the whole screen.
 | `app/src/lv_conf.h` | LVGL config: 32-bit colour, 192 KB pool, Montserrat 14/20/28/48, dark theme |
 | `app/tests/test_ui_model.c`, `test_ui_flow.c` | JSON/model tests; scripted ring/click run through the real UI |
 
-Known limits / next: illuminance isn't shown (raw ALS counts, no lux calibration yet);
+Known limits / next: ambient light isn't shown on screen (HA gets the raw ALS count, not lux);
 entity names are ASCII-only with the built-in fonts; the arc doesn't animate.

@@ -56,10 +56,18 @@ int ha_publish_discovery(mqtt_client *c, ha_ctx *h)
              "\"stat_cla\":\"measurement\",\"val_tpl\":\"{{ value_json.humidity }}\"", st);
     rc |= pub_cfg(c, h, "sensor", "humidity", "Humidity", extra);
 
+    /* Ambient light as the sensor's raw visible count: there is no lux calibration, so no
+     * illuminance class or lx unit. Replaces the old "Light level" (lx) sensor, which only
+     * ever said "unknown": its retained config is cleared so HA removes that entity. */
     snprintf(extra, sizeof extra,
-             "\"stat_t\":\"%s\",\"dev_cla\":\"illuminance\",\"unit_of_meas\":\"lx\","
-             "\"stat_cla\":\"measurement\",\"val_tpl\":\"{{ value_json.illuminance }}\"", st);
-    rc |= pub_cfg(c, h, "sensor", "illuminance", "Light level", extra);
+             "\"stat_t\":\"%s\",\"stat_cla\":\"measurement\",\"ic\":\"mdi:brightness-5\","
+             "\"val_tpl\":\"{{ value_json.light }}\"", st);
+    rc |= pub_cfg(c, h, "sensor", "light", "Ambient light", extra);
+    {
+        char old[256];
+        snprintf(old, sizeof old, "%s/sensor/%s/illuminance/config", h->discovery_prefix, h->node_id);
+        rc |= mqtt_publish(c, old, "", 1);
+    }
 
     snprintf(extra, sizeof extra,
              "\"stat_t\":\"%s\",\"dev_cla\":\"occupancy\","
@@ -96,10 +104,10 @@ int ha_publish_state(mqtt_client *c, ha_ctx *h, const sensor_state *s)
     const char *occ = s->occupancy < 0 ? "null" : (s->occupancy ? "\"ON\"" : "\"OFF\"");
     fmt_num(t, sizeof t, s->temperature_c, 1);
     fmt_num(hu, sizeof hu, s->humidity_pct, 0);
-    fmt_num(lx, sizeof lx, s->illuminance_lx, 0);
+    fmt_num(lx, sizeof lx, s->light, 0);
     snprintf(topic, sizeof topic, "%s/state", h->base);
     snprintf(payload, sizeof payload,
-             "{\"temperature\":%s,\"humidity\":%s,\"illuminance\":%s,\"occupancy\":%s}",
+             "{\"temperature\":%s,\"humidity\":%s,\"light\":%s,\"occupancy\":%s}",
              t, hu, lx, occ);
     return mqtt_publish(c, topic, payload, 1);
 }

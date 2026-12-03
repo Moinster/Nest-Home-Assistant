@@ -405,7 +405,7 @@ static int screenshots(const char *dir)
     size_t i;
     int rc = 0;
 
-    s.temperature_c = 22.76; s.humidity_pct = 43.4; s.illuminance_lx = NAN; s.occupancy = 1;
+    s.temperature_c = 22.76; s.humidity_pct = 43.4; s.light = NAN; s.occupancy = 1;
     ui_set_sensors(&s);
     ui_set_model(&g_model);
     ui_service();

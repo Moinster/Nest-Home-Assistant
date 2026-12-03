@@ -4,6 +4,9 @@
 #   scripts/install.sh --dry-run   check and print what would change; change nothing
 #   scripts/install.sh             install (or update: safe to run again)
 #   scripts/install.sh --reboot    ... then reboot the Nest into nest-ha
+#   scripts/install.sh --release v0.4.0   use that GitHub release's build and boot files
+#                                  instead of this checkout's (no Docker / build needed);
+#                                  --release latest = the newest release
 #
 # What it changes on the Nest:
 #   /media/data/nest-ha/           nest-ha (the app), nest-ha-boot, nest-ha.monitrc,
@@ -19,21 +22,52 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$ROOT/scripts/nest-ssh.sh"
 
-DRY=0; REBOOT=0
-for a in "$@"; do
-    case "$a" in
+DRY=0; REBOOT=0; RELEASE=""
+while [ $# -gt 0 ]; do
+    case "$1" in
         --dry-run|-n) DRY=1 ;;
         --reboot) REBOOT=1 ;;
-        -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
-        *) die "unknown option $a" ;;
+        --release) [ $# -ge 2 ] || die "--release needs a tag (v0.4.0) or latest"; RELEASE=$2; shift ;;
+        --release=*) RELEASE=${1#--release=} ;;
+        -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
+        *) die "unknown option $1" ;;
     esac
+    shift
 done
 
 BIN="$ROOT/app/build-arm/nest-ha"
 BOOT="$ROOT/device/nest-ha-boot"
 RULE="$ROOT/device/nest-ha.monitrc"
 STUB="$ROOT/device/nestlabs-stub"
-[ -f "$BIN" ] || die "no $BIN: run scripts/build-arm.sh first"
+RELTMP=""
+ENVTMP=""
+trap 'rm -f "$ENVTMP"; [ -z "$RELTMP" ] || rm -rf "$RELTMP"' EXIT
+if [ -n "$RELEASE" ]; then
+    # A published release: its ARM build (checked against the release's sha256) and the
+    # boot files from the same tag. Overridable for tests.
+    REPO=${NEST_HA_REPO:-https://github.com/Moinster/Nest-Home-Assistant}
+    RAW=${NEST_HA_RAW:-https://raw.githubusercontent.com/Moinster/Nest-Home-Assistant}
+    CURL=${CURL:-curl}
+    if [ "$RELEASE" = latest ]; then
+        RELEASE=$($CURL -fsSLI -o /dev/null -w '%{url_effective}' "$REPO/releases/latest" | sed 's|.*/tag/||') ||
+            die "can't find the latest release"
+    fi
+    printf '%s' "$RELEASE" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([A-Za-z0-9.+-]*)?$' || die "not a release tag: $RELEASE"
+    RELTMP=$(mktemp -d)
+    say "Downloading release $RELEASE..."
+    $CURL -fsSL -o "$RELTMP/nest-ha" "$REPO/releases/download/$RELEASE/nest-ha" &&
+        $CURL -fsSL -o "$RELTMP/nest-ha.sha256" "$REPO/releases/download/$RELEASE/nest-ha.sha256" ||
+        die "can't download the build of $RELEASE (does the release exist?)"
+    want=$(cut -d' ' -f1 < "$RELTMP/nest-ha.sha256")
+    got=$(sha256sum < "$RELTMP/nest-ha" | cut -d' ' -f1)
+    [ -n "$want" ] && [ "$want" = "$got" ] || die "the downloaded build doesn't match the release's sha256"
+    head -c 4 "$RELTMP/nest-ha" | od -An -c | grep -q 'E   L   F' || die "the release's nest-ha isn't an ARM binary"
+    for f in nest-ha-boot nest-ha.monitrc nestlabs-stub; do
+        $CURL -fsSL -o "$RELTMP/$f" "$RAW/$RELEASE/device/$f" || die "can't download device/$f of $RELEASE"
+    done
+    BIN="$RELTMP/nest-ha"; BOOT="$RELTMP/nest-ha-boot"; RULE="$RELTMP/nest-ha.monitrc"; STUB="$RELTMP/nestlabs-stub"
+fi
+[ -f "$BIN" ] || die "no $BIN: run scripts/build-arm.sh first (or use --release latest)"
 [ -f "$ROOT/.env" ] || die "no .env with the MQTT settings (copy .env.example)"
 set -a; . "$ROOT/.env"; set +a
 [ -n "${NEST_HA_HOST:-}" ] || die ".env has no NEST_HA_HOST"
@@ -66,6 +100,7 @@ get() { printf '%s\n' "$STATE" | sed -n "s/^$1=//p"; }
 
 say ""
 say "Plan:"
+[ -z "$RELEASE" ] || say "  from release $RELEASE"
 say "  copy nest-ha ($(local_md5 "$BIN")), nest-ha-boot, nest-ha.monitrc, nestlabs-stub to $NH/"
 say "  write $NH/nest-ha.env (MQTT broker $HOST_IP:${NEST_HA_PORT:-1883}, user from .env; mode 600)"
 if [ "$(get backup)" = no ]; then say "  back up /etc/init.d/rcS to $NH/backup/rcS.orig"; fi
@@ -87,7 +122,6 @@ put "$RULE" "$NH/nest-ha.monitrc.new" || die "copying nest-ha.monitrc failed"
 put "$STUB" "$NH/nestlabs-stub.new" || die "copying nestlabs-stub failed"
 [ "$(remote_md5 "$NH/nestlabs-stub.new")" = "$(local_md5 "$STUB")" ] || die "nestlabs-stub copy is corrupt"
 ENVTMP=$(mktemp)
-trap 'rm -f "$ENVTMP"' EXIT
 {
     echo "NEST_HA_HOST=$HOST_IP"
     echo "NEST_HA_PORT=${NEST_HA_PORT:-1883}"

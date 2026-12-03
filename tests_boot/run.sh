@@ -220,5 +220,40 @@ echo '# a later change' >> /etc/init.d/rcS
 bash /work/scripts/uninstall.sh > /dev/null 2>&1
 check '! grep -q "# nest-ha$" /etc/init.d/rcS && grep -q "a later change" /etc/init.d/rcS' "uninstall broke a changed rcS"
 
+# --- install --release: a published build instead of this checkout's ----------------------
+W=/tmp/fakeweb
+mkdir -p $W/repo/releases/download/v9.9.9 $W/raw/v9.9.9/device
+printf '\177ELF fake release build\n' > $W/repo/releases/download/v9.9.9/nest-ha
+sha256sum $W/repo/releases/download/v9.9.9/nest-ha | sed 's|  .*|  dist/nest-ha|' > $W/repo/releases/download/v9.9.9/nest-ha.sha256
+for f in nest-ha-boot nest-ha.monitrc nestlabs-stub; do cp /src/device/$f $W/raw/v9.9.9/device/$f; done
+echo '# from the release' >> $W/raw/v9.9.9/device/nest-ha-boot
+cat > /usr/local/bin/fakecurl <<'X'
+#!/bin/sh
+out=""; url=""
+while [ $# -gt 0 ]; do case "$1" in -o|-w) [ "$1" = -o ] && out=$2; shift 2 ;; -*) shift ;; *) url=$1; shift ;; esac; done
+case "$url" in */releases/latest) printf 'https://example.invalid/releases/tag/v9.9.9'; exit 0 ;; esac
+f=/tmp/fakeweb/${url#http://}
+[ -f "$f" ] || exit 22
+cp "$f" "$out"
+X
+chmod 755 /usr/local/bin/fakecurl
+export CURL=fakecurl NEST_HA_REPO=http://repo NEST_HA_RAW=http://raw
+out=$(bash /work/scripts/install.sh --release v9.9.9 --dry-run 2>&1)
+check '[ $? -eq 0 ] && printf "%s" "$out" | grep -q "from release v9.9.9"' "release dry run: $out"
+out=$(bash /work/scripts/install.sh --release latest 2>&1); rc=$?
+check '[ $rc -eq 0 ]' "release install fails: $out"
+check 'cmp -s $NH/nest-ha $W/repo/releases/download/v9.9.9/nest-ha' "release build not installed"
+check 'grep -q "# from the release" $NH/nest-ha-boot' "boot script not taken from the release tag"
+cp $NH/nest-ha /tmp/installed
+printf 'tampered' >> $W/repo/releases/download/v9.9.9/nest-ha
+out=$(bash /work/scripts/install.sh --release v9.9.9 2>&1); rc=$?
+check '[ $rc -ne 0 ] && printf "%s" "$out" | grep -q "sha256" && cmp -s $NH/nest-ha /tmp/installed' \
+      "a build that fails its sha256 was installed: $out"
+out=$(bash /work/scripts/install.sh --release v1.0.0 2>&1)
+check '[ $? -ne 0 ] && printf "%s" "$out" | grep -q "does the release exist"' "missing release: $out"
+out=$(bash /work/scripts/install.sh --release 'v1;reboot' 2>&1)
+check '[ $? -ne 0 ] && printf "%s" "$out" | grep -q "not a release tag"' "bad tag accepted: $out"
+unset CURL NEST_HA_REPO NEST_HA_RAW
+
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

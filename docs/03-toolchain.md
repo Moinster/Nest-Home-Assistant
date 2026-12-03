@@ -46,7 +46,7 @@ Fallback if the device's glibc ever gets in the way: a static musl build
 |---|---|---|
 | Temperature | `sensor` (°C) | backplate |
 | Humidity | `sensor` (%) | backplate |
-| Light level | `sensor` (lx) | ALS |
+| Ambient light | `sensor` (raw visible count, no unit: not lux) | ALS |
 | Occupancy | `binary_sensor` | proximity/PIR |
 | Ring | `event` (`rotate_cw`, `rotate_ccw`, `click`, `long_press`) | ring + click |
 

@@ -24,7 +24,7 @@ static int sim_open(backend *b, const char *arg)
     srand((unsigned)time(NULL));
     g_sim.s.temperature_c = 21.0;
     g_sim.s.humidity_pct = 40.0;
-    g_sim.s.illuminance_lx = 150.0;
+    g_sim.s.light = 150.0;
     g_sim.s.occupancy = 0;
     g_sim.tick = 0;
     b->priv = &g_sim;
@@ -37,8 +37,8 @@ static int sim_poll(backend *b, sensor_state *out)
     sim_priv *p = (sim_priv *)b->priv;
     p->s.temperature_c += jitter(0.2);
     p->s.humidity_pct += jitter(0.6);
-    p->s.illuminance_lx += jitter(20.0);
-    if (p->s.illuminance_lx < 0) p->s.illuminance_lx = 0;
+    p->s.light += jitter(20.0);
+    if (p->s.light < 0) p->s.light = 0;
     if (rand() % 10 == 0) p->s.occupancy = !p->s.occupancy;
     *out = p->s;
     return 0;
