@@ -28,7 +28,7 @@ At every boot, `nest-ha-boot hook` decides:
 |---|---|
 | `/media/data/nest-ha/boot-stock` exists (Settings › Nest app, uninstall, or by hand) | stock Nest app |
 | `stock-once` exists (left by the fallback below) | stock Nest app, once |
-| **the ring is held down** while the Nest boots | stock Nest app |
+| **the ring is clicked 3 times** while the boot screen asks (see below) | stock Nest app, once |
 | nest-ha didn't stay up 2 minutes on the last 3 boots | stock Nest app, and `boot-stock` is set |
 | otherwise | **nest-ha** |
 
@@ -87,7 +87,13 @@ with `sh -n` before it replaces the old one.
 ## Getting back to the Nest's own app
 
 - **Settings › Nest app** on the Nest: click, then click again to confirm. It sets `boot-stock` and reboots. nest-ha stays installed, and `scripts/install.sh` switches it back on.
-- **Hold the ring down while the Nest boots:** the stock app for that boot. This works even if nest-ha shows nothing.
+- **Click the ring 3 times at boot:** the stock app for that boot. About 25 s after the
+  Nest powers on, the screen shows "Click the ring 3 times for the Nest app" with three
+  dots and a 5 s countdown. Click (press and let go) three times; each click fills a
+  dot and beeps. The screen then says "Starting the Nest app...". This works even if
+  nest-ha itself shows nothing. **Don't hold the ring down:** the click is the power
+  button, and holding it for several seconds turns the Nest off. Every boot is 5 s
+  longer because of this window.
 - **Over ssh:** `touch /media/data/nest-ha/boot-stock; reboot` (stock from then on), or `scripts/uninstall.sh`.
 - **On its own:** if nest-ha keeps crashing, the next boot is stock. If it fails on 3 boots in a row, stock stays until you install again.
 
@@ -105,7 +111,7 @@ Battery charging is done by the backplate itself, and nest-ha keeps the backplat
 ## Before it can be called done
 
 - **Soak test:** our longest run without nlclient was 15 minutes. The first installed boot should run for hours. We need to check that nothing else on the Nest (its software heartbeat `nlheartbeatd`, monit's memory rule at 41 MB) reboots it.
-- **Recovery paths:** check each one on the device: the ring held at boot, Settings › Nest app, and uninstall.
+- **Recovery paths:** check each one on the device: 3 clicks in the boot window, Settings › Nest app, and uninstall.
 
 Tests: `scripts/test-boot.sh` runs install, the boot hook and uninstall on a fake Nest (Alpine
 container): idempotent install, exact rcS restore, every fallback.

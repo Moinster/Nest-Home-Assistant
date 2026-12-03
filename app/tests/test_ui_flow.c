@@ -4,9 +4,12 @@
 #include "../src/ui_model.h"
 #include "../src/settings.h"
 #include "../src/net.h"
+#include "../src/disp.h"
+#include "lvgl/lvgl.h"
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 int g_verbose = 0;
@@ -388,6 +391,29 @@ int main(void)
         in(EV_CLICK, 0);
         CHECK(strstr(cmd(), "\"temperature\":30}") != NULL, "clamped at the max");
         while (*cmd()) ;
+    }
+
+    {
+        /* Screen off, then something else (the Linux console) paints over the framebuffer:
+         * waking -- by motion or by a click -- must redraw the whole screen, not just the
+         * labels that changed (2026-12-03: home came back without the weather). */
+        static const char wx[] = "{\"condition\":\"sunny\",\"temperature\":58,\"unit\":\"F\",\"high\":63,\"low\":44,\"night\":false}";
+        const size_t rows = 230, len = (size_t)DISP_W * rows * 4;   /* above the clock */
+        uint32_t *before = malloc(len);
+        int pass;
+        ui_model_set_weather(&m, wx, strlen(wx));
+        ui_force(UI_HOME, 0);
+        memcpy(before, disp_pixels(), len);
+        for (pass = 0; pass < 2; pass++) {
+            disp_backlight(0);
+            memset(disp_pixels(), 0, len);
+            if (pass == 0) ui_on_presence(); else in(EV_CLICK, 0);
+            lv_refr_now(NULL);
+            CHECK(disp_backlight_pct() > 0, "%s turns the screen on", pass ? "click" : "motion");
+            CHECK(!memcmp(before, disp_pixels(), len), "%s redraws the whole home screen", pass ? "click" : "motion");
+        }
+        CHECK(ui_get_mode() == UI_HOME, "the waking click only wakes");
+        free(before);
     }
 
     ui_close();

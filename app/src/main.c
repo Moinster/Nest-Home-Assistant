@@ -17,7 +17,11 @@
 #include "net.h"
 #include "websetup.h"
 #include "version.h"
+#include "bootwin.h"
+#include "disp.h"
+#include "lvgl/lvgl.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #include <linux/input.h>
 #include <math.h>
@@ -109,8 +113,9 @@ static void usage(void)
             "                       ./nest-ha.conf otherwise); --units/--ring-step/--click override it\n"
             "  --setup-port N       Wi-Fi setup page port (default 8081, 0 = off)\n"
             "  --screenshots DIR    render each screen with sample data to DIR/*.png and exit\n"
-            "  --boot-check-click [DEV]  exit 0 if the ring is held down (default /dev/input/event2;\n"
-            "                       used at boot by nest-ha-boot to fall back to the stock app)\n"
+            "  --boot-window [DEV]  at boot (nest-ha-boot): show a hint for 5 s; exit 0 if the ring\n"
+            "                       is clicked 3 times = stock app this boot (default event2)\n"
+            "  --boot-check-click [DEV]  exit 0 if the ring is held down right now\n"
             "  --host H --port P    MQTT broker (env NEST_HA_HOST/PORT)\n"
             "  --user U --pass P    MQTT credentials (env NEST_HA_USER/PASS)\n"
             "  --node-id ID         HA node id (default nest_ha)\n"
@@ -186,6 +191,87 @@ static int click_held(const char *dev)
     held = ioctl(fd, EVIOCGKEY(sizeof keys), keys) >= 0 && ((keys[KEY_POWER / 8] >> (KEY_POWER % 8)) & 1);
     close(fd);
     return held;
+}
+
+/* --boot-window: run by nest-ha-boot at boot, before either app starts. Shows a hint and
+ * counts ring clicks for a few seconds; enough clicks pick the stock Nest app for this
+ * boot (exit 0). Exit 1 = boot nest-ha. Clicks, not a hold: holding the click (the PMIC
+ * power button) for several seconds powers the Nest off. */
+typedef struct { lv_obj_t *dot[BOOTWIN_CLICKS], *msg; int clicks, beep_fd; } bootwin_screen;
+
+static void bw_beep(int fd)
+{
+    struct input_event e;
+    if (fd < 0) return;
+    memset(&e, 0, sizeof e);
+    e.type = EV_SND; e.code = SND_TONE; e.value = 2000;
+    if (write(fd, &e, sizeof e) < 0) return;
+    usleep(5500);
+    e.value = 0;
+    if (write(fd, &e, sizeof e) < 0) return;
+}
+
+static void bw_draw(int clicks, long left_ms, void *ctx)
+{
+    bootwin_screen *w = (bootwin_screen *)ctx;
+    int i;
+    char buf[64];
+    if (!w->msg) return;
+    if (clicks != w->clicks && clicks > 0) bw_beep(w->beep_fd);
+    w->clicks = clicks;
+    for (i = 0; i < BOOTWIN_CLICKS; i++)
+        lv_obj_set_style_bg_color(w->dot[i], i < clicks ? lv_color_hex(0xff8c00) : lv_color_hex(0x3a3a3a), 0);
+    snprintf(buf, sizeof buf, "%ld", (left_ms + 999) / 1000);
+    lv_label_set_text(w->msg, buf);
+    lv_refr_now(NULL);
+}
+
+static lv_obj_t *bw_label(const lv_font_t *f, uint32_t col, int y, const char *txt)
+{
+    lv_obj_t *l = lv_label_create(lv_scr_act());
+    lv_obj_set_style_text_font(l, f, 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(col), 0);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_text(l, txt);
+    lv_obj_align(l, LV_ALIGN_CENTER, 0, y);
+    return l;
+}
+
+static int boot_window(const char *dev)
+{
+    bootwin_screen w;
+    int fd = open(dev, O_RDONLY | O_NONBLOCK), held, stock, i;
+    if (fd < 0) { fprintf(stderr, "boot window: %s: %s\n", dev, strerror(errno)); return 1; }
+    memset(&w, 0, sizeof w);
+    held = click_held(dev);
+    lv_init();
+    if (disp_open("fb") == 0) {
+        lv_obj_set_style_bg_color(lv_scr_act(), lv_color_hex(0x000000), 0);
+        bw_label(&lv_font_montserrat_20, 0xffffff, -62, "Click the ring 3 times");
+        bw_label(&lv_font_montserrat_20, 0xffffff, -36, "for the Nest app");
+        for (i = 0; i < BOOTWIN_CLICKS; i++) {
+            w.dot[i] = lv_obj_create(lv_scr_act());
+            lv_obj_remove_style_all(w.dot[i]);
+            lv_obj_set_size(w.dot[i], 22, 22);
+            lv_obj_set_style_radius(w.dot[i], LV_RADIUS_CIRCLE, 0);
+            lv_obj_set_style_bg_opa(w.dot[i], LV_OPA_COVER, 0);
+            lv_obj_align(w.dot[i], LV_ALIGN_CENTER, (i - 1) * 40, 10);
+        }
+        w.msg = bw_label(&lv_font_montserrat_28, 0x9a9a9a, 62, "");
+        disp_backlight(100);
+    }
+    w.beep_fd = open("/dev/input/event0", O_WRONLY | O_NONBLOCK);
+    stock = bootwin_run(fd, BOOTWIN_MS, BOOTWIN_CLICKS, held, bw_draw, &w);
+    if (w.msg) {   /* say what happens next; the chosen app draws over it */
+        lv_obj_clean(lv_scr_act());
+        bw_label(&lv_font_montserrat_20, 0xffffff, 0, stock ? "Starting the Nest app..." : "Starting Nest HA...");
+        lv_refr_now(NULL);
+        disp_close();
+    }
+    if (w.beep_fd >= 0) close(w.beep_fd);
+    close(fd);
+    printf("%s\n", stock ? "stock" : "nest-ha");
+    return stock ? 0 : 1;
 }
 
 /* Wait ms milliseconds while keeping the device responsive (used while offline). */
@@ -461,6 +547,7 @@ int main(int argc, char **argv)
         if (!strcmp(a, "-v")) { g_verbose = 1; continue; }
         if (!strcmp(a, "-h") || !strcmp(a, "--help")) { usage(); return 0; }
         if (!strcmp(a, "--backplate-force")) { bp_force = 1; continue; }
+        if (!strcmp(a, "--boot-window")) return boot_window(v ? v : "/dev/input/event2");
         if (!strcmp(a, "--boot-check-click")) {             /* exit 0 if the ring is held */
             int held = click_held(v ? v : "/dev/input/event2");
             printf("%s\n", held ? "held" : "not held");

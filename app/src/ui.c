@@ -1429,6 +1429,7 @@ static int wake(void)
 {
     int was_off = disp_backlight_pct() == 0;
     U.last_input_ms = now_ms();
+    if (was_off) { LOGI("ui: screen on (ring)"); disp_wake(); }
     disp_backlight(BL_ACTIVE);
     return was_off;
 }
@@ -1437,6 +1438,7 @@ void ui_on_presence(void)
 {
     if (!U.open) return;
     if (disp_backlight_pct() < BL_ACTIVE) {
+        if (disp_backlight_pct() == 0) { LOGI("ui: screen on (motion)"); disp_wake(); }
         disp_backlight(BL_ACTIVE);
         U.last_input_ms = now_ms() - IDLE_DIM_MS + 10000; /* stay lit ~10 s, then dim again */
     }
@@ -1586,7 +1588,10 @@ void ui_service(void)
     }
     if (U.mode != UI_HOME && idle > (U.mode == UI_WIFI ? IDLE_WIFI_MS : IDLE_HOME_MS)) show(UI_HOME);
     if (U.mode == UI_WIFI) { /* keep the screen lit while setting up Wi-Fi */ }
-    else if (idle > IDLE_OFF_MS) disp_backlight(0);
+    else if (idle > IDLE_OFF_MS) {
+        if (disp_backlight_pct() != 0) LOGI("ui: screen off (idle)");
+        disp_backlight(0);
+    }
     else if (idle > IDLE_DIM_MS && disp_backlight_pct() > BL_DIM) disp_backlight(BL_DIM);
 
     draw_clock();

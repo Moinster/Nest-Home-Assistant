@@ -258,6 +258,11 @@ nest-ha --backend nest --backplate /dev/ttyO2 --display fb --units F
 
 `--display fb` takes over `/dev/fb0` (pans to page 0) and the LM3530 backlight
 (`/sys/class/backlight/3-0036`). It must not run while nlclient is drawing.
+It also switches the Linux console on that framebuffer (`/dev/tty0`) to graphics mode
+and turns its blanking off, as nlclient does. Left alone, the console blanks the panel
+after 10 minutes without a key press and repaints its own black screen when the ring is
+clicked, so the screen stayed dark on motion and came back half-drawn. Waking from
+backlight off also redraws the whole screen.
 
 ## Code
 
