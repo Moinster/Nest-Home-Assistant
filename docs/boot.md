@@ -10,7 +10,8 @@ The stock boot (`/etc/init.d/rcS`) starts `monit`, and monit starts `nlclient` f
 rule `/etc/monit.d/nlclient.monitrc`. That rule also says "after 5 restarts run
 `client_recovery`", and `client_recovery` can **factory-reset** the Nest.
 
-The install adds **one line** to `rcS`, just before monit starts:
+The install adds **one line** to `rcS`, just before the Nest app's start step
+(`${INITDIR}/nestlabs start`):
 
 ```sh
 [ -f /media/data/nest-ha/nest-ha-boot ] && sh /media/data/nest-ha/nest-ha-boot hook # nest-ha
@@ -31,9 +32,15 @@ At every boot, `nest-ha-boot hook` decides:
 | nest-ha didn't stay up 2 minutes on the last 3 boots | stock Nest app, and `boot-stock` is set |
 | otherwise | **nest-ha** |
 
-For nest-ha, the hook **bind-mounts** our monit rule (`nest-ha.monitrc`) over
-`nlclient.monitrc`. Nothing on the root file system is changed by this, and the mount is
-gone at the next boot. Monit then:
+For nest-ha, the hook **bind-mounts** two files. Nothing on the root file system is
+changed by this, and the mounts are gone at the next boot:
+- **Our monit rule** (`nest-ha.monitrc`) over `nlclient.monitrc`.
+- **A stand-in** (`nestlabs-stub`) over `/etc/init.d/nestlabs`. The stock `rcS` calls
+  `nestlabs start` before monit runs, and that would start nlclient directly. (The first
+  install had the hook after that step, and nlclient started too.) The stand-in's
+  `start` does nothing, and its `stop`/`kill` stop nest-ha, e.g. at shutdown.
+
+Monit then:
 
 - starts nest-ha instead of nlclient. nlclient never runs, so its factory-reset rule never applies.
 - if nest-ha stops 3 times within ~100 s, runs `nest-ha-boot fallback`. That reboots once into the stock app (`stock-once`), with no factory reset.
@@ -68,6 +75,7 @@ What install puts on the Nest:
 | `/media/data/nest-ha/nest-ha` | the app |
 | `/media/data/nest-ha/nest-ha-boot` | the boot script (`device/nest-ha-boot`) |
 | `/media/data/nest-ha/nest-ha.monitrc` | the monit rule (`device/nest-ha.monitrc`) |
+| `/media/data/nest-ha/nestlabs-stub` | the stand-in for `/etc/init.d/nestlabs` (`device/nestlabs-stub`) |
 | `/media/data/nest-ha/nest-ha.env` | MQTT broker address, user, password (mode 600) |
 | `/media/data/nest-ha/backup/rcS.orig` | the original `/etc/init.d/rcS` (first install only) |
 | `/media/scratch/nest-ha/nest-ha` | the run copy, made at each nest-ha boot (not by install) |

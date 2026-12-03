@@ -52,7 +52,9 @@ check '! printf "%s" "$out" | grep -q secret-pass' "dry run prints the MQTT pass
 out=$(bash /work/scripts/install.sh 2>&1); rc=$?
 check '[ $rc -eq 0 ]' "install fails: $out"
 check '[ "$(grep -c "# nest-ha$" /etc/init.d/rcS)" = 1 ]' "hook line not added once"
-check 'grep -B1 "^\${INITDIR}/monit start" /etc/init.d/rcS | head -1 | grep -q "nest-ha-boot hook"' "hook not right before monit start"
+check 'grep -B1 "^\${INITDIR}/nestlabs start" /etc/init.d/rcS | head -1 | grep -q "nest-ha-boot hook"' \
+      "hook not right before nestlabs start (it would let nlclient start first)"
+check '[ -f /media/data/nest-ha/nestlabs-stub ]' "nestlabs stand-in not installed"
 check 'grep -qxF "[ -f /media/data/nest-ha/nest-ha-boot ] && sh /media/data/nest-ha/nest-ha-boot hook # nest-ha" /etc/init.d/rcS'       "hook line isn't the sh one (/media/data is noexec)"
 check 'sh -n /etc/init.d/rcS' "rcS no longer parses"
 check '[ -x /etc/init.d/rcS ]' "rcS lost its exec bit"
@@ -75,6 +77,12 @@ boot() { sh $NH/nest-ha-boot "$@" 2>&1; }
 
 out=$(boot hook)
 check 'printf "%s" "$out" | grep -q "MOUNT -o bind $NH/nest-ha.monitrc /etc/monit.d/nlclient.monitrc"' "hook doesn't bind-mount the rule: $out"
+check 'printf "%s" "$out" | grep -q "MOUNT -o bind /media/scratch/nest-ha/nestlabs /etc/init.d/nestlabs"' \
+      "hook doesn't put the stand-in over /etc/init.d/nestlabs: $out"
+check '[ -x /media/scratch/nest-ha/nestlabs ]' "stand-in not copied to /media/scratch"
+check 'sh /media/scratch/nest-ha/nestlabs start; [ $? -eq 0 ]' "stand-in start isn't a no-op"
+check 'sh /media/scratch/nest-ha/nestlabs bogus >/dev/null; [ $? -eq 1 ]' "stand-in accepts unknown commands"
+check 'grep -q "stop|monit_stop|kill) exec /bin/sh" /media/scratch/nest-ha/nestlabs' "stand-in stop doesn't stop nest-ha"
 check '[ "$(cat $NH/boot-tries)" = 1 ]' "boot counter not 1"
 check 'cmp -s $NH/nest-ha /media/scratch/nest-ha/nest-ha && [ -x /media/scratch/nest-ha/nest-ha ]' "app not copied to /media/scratch"
 check 'grep -q "^check process nest-ha matching \"\^/media/scratch/nest-ha/nest-ha --backend\"" $NH/nest-ha.monitrc' "monit rule doesn't match the scratch copy"
@@ -120,8 +128,16 @@ check '[ $? -eq 0 ] && [ ! -e $NH ] && cmp -s /etc/init.d/rcS /tmp/rcS.stock' "p
 bash /work/scripts/install.sh > /dev/null 2>&1
 sed -i 's|^\[ -f .*# nest-ha$|[ -x /media/data/nest-ha/nest-ha-boot ] \&\& /media/data/nest-ha/nest-ha-boot hook # nest-ha|' /etc/init.d/rcS
 out=$(bash /work/scripts/install.sh 2>&1)
-check 'printf "%s" "$out" | grep -q "replace the old hook line"' "old hook line not reported: $out"
+check 'printf "%s" "$out" | grep -q "move/replace the old hook line"' "old hook line not reported: $out"
 check '[ "$(grep -c "# nest-ha$" /etc/init.d/rcS)" = 1 ] && grep -q "&& sh /media/data" /etc/init.d/rcS' "old hook line not replaced"
+# The real Nest's state after the first install: the right line, but before monit start.
+grep -v '# nest-ha$' /etc/init.d/rcS | awk '/^\$\{INITDIR\}\/monit start/ { print "[ -f /media/data/nest-ha/nest-ha-boot ] \&\& sh /media/data/nest-ha/nest-ha-boot hook # nest-ha" } { print }' > /tmp/rcS.x
+sed -i 's/\\&/\&/' /tmp/rcS.x; cp /tmp/rcS.x /etc/init.d/rcS
+check 'grep -B1 "^\${INITDIR}/monit start" /etc/init.d/rcS | head -1 | grep -q "nest-ha-boot hook"' "test setup: line not before monit"
+out=$(bash /work/scripts/install.sh 2>&1)
+check 'printf "%s" "$out" | grep -q "move/replace"' "misplaced hook line not reported: $out"
+check '[ "$(grep -c "# nest-ha$" /etc/init.d/rcS)" = 1 ] && grep -B1 "^\${INITDIR}/nestlabs start" /etc/init.d/rcS | head -1 | grep -q "nest-ha-boot hook"' \
+      "misplaced hook line not moved before nestlabs start"
 bash /work/scripts/uninstall.sh > /dev/null 2>&1
 check 'cmp -s /etc/init.d/rcS /tmp/rcS.stock' "rcS not restored after the upgrade"
 

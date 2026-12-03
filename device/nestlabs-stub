@@ -1,0 +1,12 @@
+#!/bin/sh
+# Stands in for /etc/init.d/nestlabs on nest-ha boots (nest-ha-boot hook bind-mounts it,
+# from /media/scratch/nest-ha/, over the stock script; gone at the next boot).
+# The stock script would start nlclient; here "start" does nothing (monit starts nest-ha),
+# and stop/kill (e.g. at shutdown) stop nest-ha.
+NHBOOT=/media/data/nest-ha/nest-ha-boot
+case "$1" in
+    start|restart) exit 0 ;;
+    monit_start) exec /bin/sh "$NHBOOT" start ;;
+    stop|monit_stop|kill) exec /bin/sh "$NHBOOT" stop ;;
+    *) echo "Usage: $0 <start | stop | kill | restart>"; exit 1 ;;
+esac
