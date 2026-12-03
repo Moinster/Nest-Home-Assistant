@@ -123,11 +123,43 @@
       },
       "last_boot": {
         "name": "Last boot"
+      },
+      "temperature": {
+        "name": "Temperature"
+      },
+      "humidity": {
+        "name": "Humidity"
+      },
+      "ambient_light": {
+        "name": "Ambient light"
       }
     },
     "update": {
       "app": {
         "name": "App"
+      }
+    },
+    "binary_sensor": {
+      "occupancy": {
+        "name": "Occupancy"
+      },
+      "backplate": {
+        "name": "Backplate"
+      }
+    },
+    "event": {
+      "ring": {
+        "name": "Ring",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "rotate_cw": "Turned clockwise",
+              "rotate_ccw": "Turned counter-clockwise",
+              "click": "Click",
+              "long_press": "Long press"
+            }
+          }
+        }
       }
     }
   }

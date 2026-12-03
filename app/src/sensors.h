@@ -8,6 +8,7 @@ typedef struct {
     double humidity_pct;  /* NaN if unavailable */
     double light;         /* ambient light, raw visible count (no lux calibration); NaN if unavailable */
     int occupancy;        /* 1 = motion/presence, 0 = clear, -1 = unknown */
+    int backplate;        /* 1 = backplate link up, 0 = down, -1 = no backplate (sim) */
 } sensor_state;
 
 typedef enum {

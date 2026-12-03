@@ -23,6 +23,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: bash scripts/test-boot.sh
+  mqtt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: App and its discovery over a real broker (handover to the integration)
+        run: bash scripts/test-mqtt.sh
   integration:
     runs-on: ubuntu-latest
     steps:

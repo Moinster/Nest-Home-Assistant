@@ -66,8 +66,40 @@ All topics are under `nest_ha/<node id>/ui/`, described in [ui.md](ui.md#mqtt-to
   - `set_level`, which sets light brightness or speaker volume
 
   A command for an entity that isn't picked, or isn't a light in a picked room, is ignored.
-- **One device per Nest:** each Nest is one HA device. It is the same device the app's own
-  MQTT sensors (temperature, humidity, occupancy, ring) appear on.
+- **One device per Nest**, owned by the integration (see below).
+
+## One device: the integration owns the Nest's entities
+
+HA 2026.11 and later keep one device per integration. So the integration owns every entity
+of the Nest on its own device, **Nest HA Hub**:
+
+| Entity | From |
+|---|---|
+| Temperature, Humidity, Ambient light (raw count, not lux) | `nest_ha/<node>/state`, every 30 s |
+| Occupancy (motion), Backplate (link to the base, diagnostic) | `nest_ha/<node>/state` |
+| Ring (event: turned clockwise / counter-clockwise, click, long press; `steps`) | `nest_ha/<node>/event` |
+| App (update), Restart, Switch to Nest app | [updates.md](updates.md) |
+| App version, Boot mode, Last boot (diagnostic) | `nest_ha/<node>/system/info` |
+
+Without the integration, the app makes the readings, occupancy and ring itself with MQTT
+discovery, on an MQTT device of its own, as before. The handover between the two, on the
+retained topic `nest_ha/<node>/system/integration`:
+
+1. The integration starts and publishes `1`: "I'm here and will take your entities".
+2. The app (0.4.3+) keeps its discovery for now and reports `"entities": "handover"` in
+   `system/info`. Older apps don't know the topic and keep their own entities: the Nest
+   then shows as two linked devices until the App update.
+3. The integration moves each of the app's MQTT entities to itself **under the same entity
+   id**: history, statistics, automations and dashboards carry on. Your own name, icon,
+   area, labels, aliases and display precision come along. Then it publishes `2`.
+4. The app clears its discovery (empty retained configs), reports `"entities":
+   "integration"`, and HA removes the app's MQTT device. From then on the app publishes no
+   discovery at all, and on later starts it waits for the retained flag before deciding.
+
+Removing the integration clears the flag, and the app's own discovery comes back.
+
+Upgrading needs no PC: update the integration in HACS (restart HA), then press Install on
+the **App** update entity.
 
 ## Development
 

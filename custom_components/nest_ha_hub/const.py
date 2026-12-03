@@ -23,6 +23,24 @@ TOPIC_PREFIX = "nest_ha"
 # nest_ha/<node>/system/cmd (HA -> Nest, never retained).
 TOPIC_SYSTEM_INFO = "system/info"
 TOPIC_SYSTEM_CMD = "system/cmd"
+# Retained, HA -> Nest: "1" = this integration is set up and will take over the app's own
+# MQTT entities; "2" = it has (their registry entries moved, ids kept), so the app (0.4.3+)
+# clears its discovery and the Nest is one device. "" when the integration is removed (the
+# app's discovery comes back). The app answers in system/info "entities":
+# "handover" (saw "1"), "integration" (saw "2") or "app".
+TOPIC_SYSTEM_INTEGRATION = "system/integration"
+TOPIC_STATE = "state"        # app -> HA, retained: temperature (°C), humidity, light, occupancy, backplate
+TOPIC_EVENT = "event"        # app -> HA: ring {"event_type", "steps"}
+SIGNAL_EVENT = "nest_ha_hub_event_{}"   # .format(node_id): a ring event
+# The app's own discovery entities that move to the integration: our key -> (domain, the
+# app's MQTT unique_id suffix). Their entity ids are kept (docs/integration.md).
+APP_ENTITIES: dict[str, tuple[str, str]] = {
+    "temperature": ("sensor", "temperature"),
+    "humidity": ("sensor", "humidity"),
+    "ambient_light": ("sensor", "light"),
+    "occupancy": ("binary_sensor", "occupancy"),
+    "ring": ("event", "ring"),
+}
 SIGNAL_SYSTEM = "nest_ha_hub_system_{}"   # .format(node_id): info or availability changed
 
 # The nest-ha build bundled with the integration (by the release workflow), served to the

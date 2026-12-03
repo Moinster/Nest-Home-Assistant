@@ -66,10 +66,9 @@ up" below).
 12. HACS → ⋮ → **Custom repositories** → add
     `https://github.com/Moinster/Nest-Home-Assistant` as an **Integration**. Download
     **Nest HA Hub** (the newest release) and restart Home Assistant.
-13. Settings → Devices & services shows **Nest found**. Add it. HA (2026.11 and later)
-    keeps one device per integration, so the Nest shows as two linked devices: the app's
-    (sensors, ring) and the integration's (App update, Restart, Switch to Nest app,
-    diagnostics).
+13. Settings → Devices & services shows **Nest found**. Add it. The integration takes over
+    the app's sensors, occupancy and ring (same entity ids), so the Nest is one device,
+    **Nest HA Hub**, with everything on it ([integration.md](integration.md#one-device-the-integration-owns-the-nests-entities)).
 14. Open **Configure** and pick what the Nest shows: devices, rooms, weather, calendars,
     glance, the order of the screens, and the theme ([integration.md](integration.md)).
 

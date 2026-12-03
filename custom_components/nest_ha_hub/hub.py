@@ -7,6 +7,8 @@ nest_ha/<node id>/ui) are described in docs/ui.md:
 and the system topics (base nest_ha/<node id>/system, docs/updates.md):
   info   app version, boot mode, uptime, update progress           (Nest -> HA, retained)
   cmd    reboot, stock, update                                     (HA -> Nest, not retained)
+  integration  "1" while this integration is set up                (HA -> Nest, retained)
+and the app's readings: nest_ha/<node id>/state (retained) and .../event (ring).
 """
 
 from __future__ import annotations
@@ -15,7 +17,7 @@ import asyncio
 import json
 import logging
 from datetime import timedelta
-from typing import Any
+from typing import Any, Callable
 
 from homeassistant.components import mqtt
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
@@ -32,6 +34,7 @@ from homeassistant.helpers.template import Template
 from homeassistant.util import dt as dt_util
 
 from . import payloads as P
+from .devices import hub_device
 from .const import (
     CALENDAR_DAYS,
     CONF_CALENDARS,
@@ -46,10 +49,14 @@ from .const import (
     DEFAULT_THEME,
     GLANCE_MAX,
     PAGES_INTERVAL_MIN,
+    SIGNAL_EVENT,
     SIGNAL_SYSTEM,
+    TOPIC_EVENT,
     TOPIC_PREFIX,
+    TOPIC_STATE,
     TOPIC_SYSTEM_CMD,
     TOPIC_SYSTEM_INFO,
+    TOPIC_SYSTEM_INTEGRATION,
     WEATHER_INTERVAL_MIN,
 )
 
@@ -82,6 +89,15 @@ class NestHub:
         self.info: dict[str, Any] | None = None
         self.info_received: Any = None          # when info last arrived (for uptime)
         self.signal = SIGNAL_SYSTEM.format(node_id)
+        self.event_signal = SIGNAL_EVENT.format(node_id)
+        self.state: dict[str, Any] | None = None   # the app's readings (nest_ha/<node>/state)
+        # The integration owns the app's entities (sensors, occupancy, ring) once the app says
+        # it handed them over (info "entities": "integration", 0.4.3+) or a previous run did.
+        self.app_entities = False
+        self._app_entity_cbs: list[Callable[[], None]] = []
+        self._take_over: Callable[[], None] | None = None
+        self.entry_id: str | None = None      # set by __init__ (for the device's app version)
+        self._sw: str | None = None
         self._unsubs: list[Any] = []
         self._state_unsub: Any = None
         self._lock = asyncio.Lock()   # commands in order
@@ -94,6 +110,13 @@ class NestHub:
         self._unsubs.append(await mqtt.async_subscribe(self.hass, f"{self.base}/cmd", self._on_cmd))
         self._unsubs.append(await mqtt.async_subscribe(
             self.hass, f"{TOPIC_PREFIX}/{self.node_id}/{TOPIC_SYSTEM_INFO}", self._on_info))
+        self._unsubs.append(await mqtt.async_subscribe(
+            self.hass, f"{TOPIC_PREFIX}/{self.node_id}/{TOPIC_STATE}", self._on_state_msg))
+        self._unsubs.append(await mqtt.async_subscribe(
+            self.hass, f"{TOPIC_PREFIX}/{self.node_id}/{TOPIC_EVENT}", self._on_event_msg))
+        # Tell the app we're here (retained). "2" once we own its entities: it then clears its
+        # own MQTT discovery; "1" asks it to report "handover" so we can take them over first.
+        await self.async_set_present(True)
         if self.weather:
             self._unsubs.append(async_track_state_change_event(
                 self.hass, [self.weather, "sun.sun"], self._on_weather_change))
@@ -280,7 +303,68 @@ class NestHub:
             return
         self.info = info
         self.info_received = dt_util.utcnow()
+        if self.entry_id and info["version"] != self._sw:
+            self._sw = info["version"]
+            dev = hub_device(self.hass, self.entry_id, self.node_id)
+            if dev is not None:
+                dr.async_get(self.hass).async_update_device(dev.id, sw_version=f"nest-ha {self._sw}")
+        self._maybe_take_over()
         async_dispatcher_send(self.hass, self.signal)
+
+    async def async_set_present(self, present: bool) -> None:
+        flag = ("2" if self.app_entities else "1") if present else ""
+        await mqtt.async_publish(self.hass, f"{TOPIC_PREFIX}/{self.node_id}/{TOPIC_SYSTEM_INTEGRATION}",
+                                 flag, retain=True)
+
+    # ---- the app's entities (sensors, occupancy, ring) ----
+
+    @callback
+    def setup_app_entities(self, take_over: Callable[[], None], already: bool) -> None:
+        """take_over moves the app's MQTT entities to us (migrate.py); already = a previous
+        run did. Platforms register with on_app_entities() and add theirs when it happens."""
+        self._take_over = take_over
+        if already:
+            self.app_entities = True
+
+    @callback
+    def on_app_entities(self, add: Callable[[], None]) -> None:
+        if self.app_entities:
+            add()
+        else:
+            self._app_entity_cbs.append(add)
+
+    @callback
+    def _maybe_take_over(self) -> None:
+        if self.app_entities or not self.info or self.info.get("entities") not in ("handover", "integration"):
+            return
+        # The app (0.4.3+) still has its MQTT entities: move them to us first (same entity
+        # ids), then tell it to clear its discovery.
+        if self._take_over:
+            self._take_over()
+        self.app_entities = True
+        self._run(self.async_set_present(True))
+        cbs, self._app_entity_cbs = self._app_entity_cbs, []
+        for add in cbs:
+            add()
+
+    @callback
+    def _on_state_msg(self, msg: mqtt.ReceiveMessage) -> None:
+        try:
+            state = json.loads(msg.payload)
+        except (TypeError, ValueError):
+            return
+        if isinstance(state, dict):
+            self.state = state
+            async_dispatcher_send(self.hass, self.signal)
+
+    @callback
+    def _on_event_msg(self, msg: mqtt.ReceiveMessage) -> None:
+        try:
+            ev = json.loads(msg.payload)
+        except (TypeError, ValueError):
+            return
+        if isinstance(ev, dict) and isinstance(ev.get("event_type"), str):
+            async_dispatcher_send(self.hass, self.event_signal, ev)
 
     async def async_send_system(self, payload: dict[str, Any]) -> None:
         """A command for the Nest app (never retained: it would repeat after every reconnect)."""

@@ -26,6 +26,7 @@ static int sim_open(backend *b, const char *arg)
     g_sim.s.humidity_pct = 40.0;
     g_sim.s.light = 150.0;
     g_sim.s.occupancy = 0;
+    g_sim.s.backplate = -1;
     g_sim.tick = 0;
     b->priv = &g_sim;
     LOGI("sim backend: fake sensors enabled");
