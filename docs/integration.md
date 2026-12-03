@@ -13,7 +13,10 @@ The JSON on the wire is the same, so the Nest app works with either.
 1. Home Assistant needs the **MQTT** integration, connected to the same broker as the Nest.
 2. In HACS, open the ⋮ menu → **Custom repositories**. Add
    `https://github.com/Moinster/Nest-Home-Assistant` with type **Integration**.
-3. Search HACS for **Nest HA Hub**, download it, and restart Home Assistant.
+3. Search HACS for **Nest HA Hub**, download it, and restart Home Assistant. HACS offers
+   the tagged releases (0.4.0 and later). Each one carries the matching build of the
+   Nest's app, which the integration's **App** update entity can install on the Nest
+   ([updates.md](updates.md)).
 4. **Settings → Devices & services.** A running Nest is usually discovered on its own
    ("Nest found"). If it isn't, choose **Add integration → Nest HA Hub** and enter its
    node id (`nest_ha` unless the app runs with another `--node-id`).

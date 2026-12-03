@@ -19,6 +19,8 @@
 #include "version.h"
 #include "bootwin.h"
 #include "disp.h"
+#include "update.h"
+#include "json.h"
 #include "lvgl/lvgl.h"
 
 #include <errno.h>
@@ -27,6 +29,8 @@
 #include <math.h>
 #include <signal.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <sys/sysinfo.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -61,13 +65,24 @@ typedef struct {
     int rediscover;
     ui_model *model;
     const char *ui_prefix;   /* "<base>/ui/" */
+    const char *sys_cmd;     /* "<base>/system/cmd": commands from HA (restart, update, ...) */
+    mqtt_client *mc;
 } msg_ctx;
+
+static void on_sys_cmd(const char *payload, size_t len);
+static void system_tick(void);
 
 static void on_msg(const char *topic, const char *payload, size_t len, void *ctx)
 {
     msg_ctx *mx = (msg_ctx *)ctx;
     size_t pl = strlen(mx->ui_prefix);
     LOGD("rx %s: %.*s", topic, (int)len, payload);
+    if (!strcmp(topic, mx->sys_cmd)) {
+        /* Never act on a retained command: it would come back after every reconnect. */
+        if (mx->mc && mx->mc->last_retain) LOGI("system: ignoring a retained command");
+        else on_sys_cmd(payload, len);
+        return;
+    }
     /* HA announces "online" after a restart: re-send discovery + availability. */
     if (!strcmp(topic, "homeassistant/status") && len == 6 && !memcmp(payload, "online", 6))
         mx->rediscover = 1;
@@ -116,6 +131,7 @@ static void usage(void)
             "  --boot-window [DEV]  at boot (nest-ha-boot): show a hint for 5 s; exit 0 if the ring\n"
             "                       is clicked 3 times = stock app this boot (default event2)\n"
             "  --boot-check-click [DEV]  exit 0 if the ring is held down right now\n"
+            "  --version            print \"nest-ha <version>\" and exit (used by updates)\n"
             "  --host H --port P    MQTT broker (env NEST_HA_HOST/PORT)\n"
             "  --user U --pass P    MQTT credentials (env NEST_HA_USER/PASS)\n"
             "  --node-id ID         HA node id (default nest_ha)\n"
@@ -132,6 +148,79 @@ static settings g_set;
 #define STOCK_FLAG "/media/data/nest-ha/boot-stock"
 static const char *g_set_path;
 static int g_is_nest;
+
+/* ---- system: info for HA, restart, switch to the stock app, updates (docs/updates.md) ---- */
+
+static mqtt_client *g_mc;        /* while connected */
+static char g_info_topic[200];
+static int g_info_dirty;
+static long g_start_ms;
+static char g_upd_note[160];     /* "installed 0.4.0" or why the last update was rolled back */
+static int g_upd_restarting;
+enum { SYS_NONE, SYS_REBOOT, SYS_STOCK };
+static int g_sys_action;         /* asked by HA, carried out in the main loop */
+
+static int stock_next_boot(void)
+{
+    struct stat st;
+    return stat(STOCK_FLAG, &st) == 0;
+}
+
+/* nest_ha/<node>/system/info (retained): what HA's update entity, buttons and diagnostic
+ * sensors show. */
+static int publish_info(void)
+{
+    char js[768], tgt[64], err[200], note[200];
+    struct sysinfo si;
+    update_state us = update_get_state();
+    long up = sysinfo(&si) == 0 ? (long)si.uptime : 0;
+    if (!g_mc) return 0;
+    g_info_dirty = 0;
+    json_put_str(tgt, sizeof tgt, update_target());
+    json_put_str(err, sizeof err, us == UPD_FAILED ? update_error() : "");
+    json_put_str(note, sizeof note, g_upd_note);
+    snprintf(js, sizeof js,
+             "{\"version\":\"%s\",\"next_boot\":\"%s\",\"uptime\":%ld,\"app_uptime\":%ld,"
+             "\"update\":{\"state\":\"%s\",\"progress\":%d,\"target\":%s,\"error\":%s,\"result\":%s}}",
+             NEST_HA_VERSION, stock_next_boot() ? "stock" : "nest-ha", up,
+             (mqtt_now_ms() - g_start_ms) / 1000, update_state_name(us), update_progress(), tgt, err, note);
+    return mqtt_publish(g_mc, g_info_topic, js, 1);
+}
+
+static void do_reboot(const char *why)
+{
+    LOGI("system: restart (%s)", why);
+    if (g_is_nest) { sync(); if (system("/sbin/reboot") != 0) LOGE("reboot failed"); }
+}
+
+/* Boot the stock Nest app from now on (nest-ha-boot sees the flag), then reboot. */
+static void do_stock(const char *why)
+{
+    FILE *f = fopen(STOCK_FLAG, "w");
+    LOGI("system: switching back to the Nest app (%s, %s)", why, STOCK_FLAG);
+    if (f) { fprintf(f, "switched back %s\n", why); fclose(f); }
+    else LOGE("cannot write %s", STOCK_FLAG);
+    publish_info();               /* HA shows "Nest app" as the boot mode */
+    do_reboot(why);
+}
+
+static void on_sys_cmd(const char *payload, size_t len)
+{
+    char cmd[16], err[96];
+    update_req r;
+    if (json_get_str(payload, len, "cmd", cmd, sizeof cmd)) { LOGI("system: command without \"cmd\""); return; }
+    LOGI("system: command %s from HA", cmd);
+    if (!strcmp(cmd, "reboot")) g_sys_action = SYS_REBOOT;
+    else if (!strcmp(cmd, "stock")) g_sys_action = SYS_STOCK;
+    else if (!strcmp(cmd, "info")) g_info_dirty = 1;
+    else if (!strcmp(cmd, "update")) {
+        g_info_dirty = 1;
+        g_upd_note[0] = 0;
+        if (update_parse(payload, len, &r, err, sizeof err)) update_fail(r.version, err);
+        else if (!g_is_nest) update_fail(r.version, "updates only work on the Nest");
+        else update_begin(&r);
+    } else LOGI("system: unknown command %s", cmd);
+}
 
 /* Settings changed on screen: apply to the backend and save. */
 static void on_settings_changed(const settings *s)
@@ -151,6 +240,7 @@ static void local_tick(backend *be, input_event *ev)
 {
     long now = mqtt_now_ms();
     be->next_event(be, ev);
+    system_tick();
     if (!g_ui) return;
     if (ev->type != EV_NONE) ui_on_input(ev);
     if (be->user_near && be->user_near(be)) ui_on_presence();
@@ -162,22 +252,24 @@ static void local_tick(backend *be, input_event *ev)
     ui_service();
     websetup_service();
     switch (ui_take_action()) {
-    case UI_ACT_REBOOT:
-        LOGI("ui: restart requested from Settings");
-        if (g_is_nest) { sync(); if (system("/sbin/reboot") != 0) LOGE("reboot failed"); }
-        break;
-    case UI_ACT_STOCK: {
-        /* "Nest app" in Settings: nest-ha-boot sees this flag and boots the stock app. */
-        FILE *f = fopen(STOCK_FLAG, "w");
-        LOGI("ui: switching back to the Nest app (%s)", STOCK_FLAG);
-        if (f) { fputs("switched back in Settings\n", f); fclose(f); }
-        else LOGE("cannot write %s", STOCK_FLAG);
-        if (g_is_nest) { sync(); if (system("/sbin/reboot") != 0) LOGE("reboot failed"); }
-        break;
+    case UI_ACT_REBOOT: do_reboot("from Settings"); break;
+    case UI_ACT_STOCK: do_stock("in Settings"); break;
+    default: break;
     }
-    default:
-        break;
+}
+
+/* Work that runs whether or not MQTT is connected: updates and HA's system commands. */
+static void system_tick(void)
+{
+    if (update_service()) g_info_dirty = 1;
+    if (update_get_state() == UPD_RESTART && !g_upd_restarting) {
+        g_upd_restarting = 1;
+        publish_info();
+        if (update_restart() != 0) LOGE("update: the restart command failed; the new build starts at the next boot");
     }
+    if (g_sys_action == SYS_REBOOT) { g_sys_action = SYS_NONE; do_reboot("asked by Home Assistant"); }
+    else if (g_sys_action == SYS_STOCK) { g_sys_action = SYS_NONE; do_stock("from Home Assistant"); }
+    if (g_info_dirty && g_mc) publish_info();
 }
 
 /* Ring held down? The click is the twl4030 power button (KEY_POWER on event2). Used by
@@ -538,7 +630,7 @@ int main(int argc, char **argv)
     mqtt_client mc;
     mqtt_opts mo;
     msg_ctx mx;
-    char ui_prefix[192], ui_sub[200], cmd_topic[200];
+    char ui_prefix[192], ui_sub[200], cmd_topic[200], sys_topic[200];
     struct sigaction sa;
 
     for (i = 1; i < argc; i++) {
@@ -546,6 +638,7 @@ int main(int argc, char **argv)
         const char *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(a, "-v")) { g_verbose = 1; continue; }
         if (!strcmp(a, "-h") || !strcmp(a, "--help")) { usage(); return 0; }
+        if (!strcmp(a, "--version")) { printf("nest-ha %s\n", NEST_HA_VERSION); return 0; }
         if (!strcmp(a, "--backplate-force")) { bp_force = 1; continue; }
         if (!strcmp(a, "--boot-window")) return boot_window(v ? v : "/dev/input/event2");
         if (!strcmp(a, "--boot-check-click")) {             /* exit 0 if the ring is held */
@@ -621,9 +714,19 @@ int main(int argc, char **argv)
     snprintf(ui_prefix, sizeof ui_prefix, "%s/ui/", ha.base);
     snprintf(ui_sub, sizeof ui_sub, "%s/ui/#", ha.base);
     snprintf(cmd_topic, sizeof cmd_topic, "%s/ui/cmd", ha.base);
+    snprintf(sys_topic, sizeof sys_topic, "%s/system/cmd", ha.base);
+    snprintf(g_info_topic, sizeof g_info_topic, "%s/system/info", ha.base);
     memset(&mx, 0, sizeof mx);
     mx.model = &g_model;
     mx.ui_prefix = ui_prefix;
+    mx.sys_cmd = sys_topic;
+    mx.mc = &mc;
+    g_start_ms = mqtt_now_ms();
+    update_init(NULL, NULL, host);
+    if (g_is_nest && update_take_result(g_upd_note, sizeof g_upd_note)) {
+        LOGI("update: %s", g_upd_note);
+        update_fail(NULL, g_upd_note);
+    }
 
     memset(&mo, 0, sizeof mo);
     mo.host = host;
@@ -653,6 +756,11 @@ int main(int argc, char **argv)
         }
         mqtt_subscribe(&mc, "homeassistant/status"); /* re-announce when HA restarts */
         mqtt_subscribe(&mc, ui_sub);                 /* entities + states for the screen */
+        mqtt_subscribe(&mc, sys_topic);              /* restart / Nest app / update from HA */
+        g_mc = &mc;
+        /* Connected: if this is a fresh update, it works; nest-ha-boot won't roll it back. */
+        if (g_is_nest && update_confirm(g_upd_note, sizeof g_upd_note)) { /* reported below */ }
+        if (publish_info() != 0) { g_mc = NULL; mqtt_disconnect(&mc); local_wait(be, 5000); continue; }
 
         while (!g_stop) {
             input_event ev;
@@ -661,6 +769,7 @@ int main(int argc, char **argv)
             if (mx.rediscover) {
                 mx.rediscover = 0;
                 if (ha_publish_discovery(&mc, &ha) != 0 || ha_publish_online(&mc, &ha) != 0) break;
+                g_info_dirty = 1;
                 last_pub = 0; /* push fresh state too */
             }
             if (now - last_pub >= interval * 1000L) {
@@ -676,6 +785,7 @@ int main(int argc, char **argv)
             }
             if (mqtt_loop(&mc, g_ui ? 10 : 50) != 0) break;
         }
+        g_mc = NULL;
         if (!g_stop) {
             LOGE("connection lost, reconnecting");
             mqtt_disconnect(&mc);

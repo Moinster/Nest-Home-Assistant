@@ -127,6 +127,66 @@ mv $NH/nest-ha.x $NH/nest-ha
 
 check 'boot bogus >/dev/null 2>&1; [ $? -eq 2 ]' "unknown command doesn't fail"
 
+# --- start / restart / updates from HA (rollback) -----------------------------------------
+export NH_PIDFILE=/tmp/nest-ha.pid NH_LOGFILE=/tmp/nest-ha.log
+cp $NH/nest-ha /tmp/nest-ha.orig
+# A stand-in app (not exec'ed away, so its command line names it like the real one).
+app() { printf '#!/bin/sh\n# build %s\ntrap "exit 0" TERM\nsleep 300 &\nwait\n' "$1" > "$2"; }
+gone() { [ ! -e /proc/$1 ] || grep -q '^[0-9]* ([^)]*) Z' /proc/$1/stat; }
+pid() { cat /tmp/nest-ha.pid 2>/dev/null; }
+alive() { p=$(pid); [ -n "$p" ] && ! gone "$p"; }
+app old $NH/nest-ha
+rm -f $NH/boot-tries
+boot start >/dev/null
+check 'alive' "start didn't start the app"
+p1=$(pid)
+out=$(boot start)
+check '[ "$(pid)" = "$p1" ] && printf "%s" "$out" | grep -q "already running"' "start runs a second copy: $out"
+boot restart >/dev/null
+check 'alive && [ "$(pid)" != "$p1" ]' "restart didn't start a new process"
+check 'gone $p1' "restart left the old process running"
+
+# An update staged by the app: new build in place, old kept, update-pending.
+cp $NH/nest-ha $NH/nest-ha.prev
+app new $NH/nest-ha
+echo 0.9.0 > $NH/update-pending
+boot restart >/dev/null
+check 'alive && grep -q "build new" /media/scratch/nest-ha/nest-ha' "restart didn't run the new build"
+check '[ -e $NH/update-trying ]' "first start of an update doesn't set update-trying"
+# ... it confirms itself (the app removes both markers): nothing is rolled back.
+rm -f $NH/update-pending $NH/update-trying
+out=$(boot update-timeout)
+check 'grep -q "build new" $NH/nest-ha && [ ! -e $NH/update-result ]' "a confirmed update was rolled back"
+
+# It died before confirming: the next start puts the old build back.
+cp $NH/nest-ha /tmp/new; app old $NH/nest-ha.prev; cp /tmp/new $NH/nest-ha
+echo 0.9.0 > $NH/update-pending; : > $NH/update-trying
+boot stop >/dev/null
+boot start >/dev/null
+check 'grep -q "build old" $NH/nest-ha && grep -q "build old" /media/scratch/nest-ha/nest-ha && alive' \
+      "a crashed update isn't rolled back on the next start"
+check '[ ! -e $NH/update-pending ] && [ ! -e $NH/update-trying ] && [ ! -e $NH/nest-ha.prev ]' "markers left after rollback"
+check 'grep -q "rolled back from 0.9.0: it stopped before connecting" $NH/update-result' "no rollback reason: $(cat $NH/update-result 2>&1)"
+rm -f $NH/update-result
+
+# It never connects: the timer rolls it back.
+cp $NH/nest-ha $NH/nest-ha.prev; app new $NH/nest-ha
+echo 0.9.1 > $NH/update-pending
+NH_UPDATE_WAIT_S=1 boot restart >/dev/null
+check 'grep -q "build new" /media/scratch/nest-ha/nest-ha' "timer test: new build not started"
+i=0; while [ -e $NH/update-pending ] && [ $i -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
+sleep 0.5
+check 'grep -q "build old" $NH/nest-ha && grep -q "build old" /media/scratch/nest-ha/nest-ha && alive' \
+      "the timer didn't roll back an update that never connected"
+check 'grep -q "rolled back from 0.9.1: it didn.t connect" $NH/update-result' "no timeout reason: $(cat $NH/update-result 2>&1)"
+out=$(boot status)
+check 'printf "%s" "$out" | grep -q "update-result: rolled back"' "status doesn't show the update result: $out"
+rm -f $NH/update-result
+boot stop >/dev/null
+check '! alive' "stop didn't stop the app"
+pkill sleep 2>/dev/null
+cp /tmp/nest-ha.orig $NH/nest-ha
+
 # --- uninstall ----------------------------------------------------------------------------
 out=$(bash /work/scripts/uninstall.sh --dry-run 2>&1)
 check '[ $? -eq 0 ] && grep -q "# nest-ha$" /etc/init.d/rcS' "uninstall dry run changed something: $out"

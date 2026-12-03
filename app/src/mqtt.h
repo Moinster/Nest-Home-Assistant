@@ -16,6 +16,7 @@ typedef struct {
     unsigned short next_id;
     mqtt_msg_cb on_msg;
     void *cb_ctx;
+    int last_retain;        /* retain flag of the message being handed to on_msg */
 } mqtt_client;
 
 typedef struct {

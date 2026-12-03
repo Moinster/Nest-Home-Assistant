@@ -12,8 +12,10 @@
 #             and a stand-in over /etc/init.d/nestlabs (whose "start" would otherwise run
 #             nlclient's start script before monit is up), so monit starts nest-ha and
 #             nlclient never runs. Nothing on / is changed; the mounts are gone next boot.
-#   start     (monit) start nest-ha in the background
+#   start     (monit) start nest-ha in the background (no-op if it is running)
 #   stop      (monit) stop it
+#   restart   stop + start; the app runs this after staging an update from HA
+#   update-timeout  (timer set by start) roll a pending update back if it never confirmed
 #   fallback  (monit, nest-ha keeps dying) boot the stock app once, then reboot
 #   status    print the mode and the flags
 #
@@ -25,6 +27,13 @@
 # Stock nlclient is never touched: its monit rule (and its 5-restarts -> recovery /
 # factory-reset path) only exists on stock boots, where nlclient runs as usual.
 # The hardware watchdog is fed by watchdogd, which runs on every boot.
+#
+# Updates from Home Assistant (docs/updates.md): the app downloads and checks the new
+# build, keeps the old one as nest-ha.prev, writes update-pending and runs "restart".
+# The first start with update-pending sets update-trying and a timer. The new build
+# removes both once it is connected to MQTT. If the timer runs out first, or the app is
+# started again while update-trying is still there (it died, or the Nest rebooted),
+# nest-ha.prev is put back and the reason is left in update-result for the app to report.
 
 NH=${NH_DIR:-/media/data/nest-ha}
 NESTLABS=${NH_NESTLABS:-/etc/init.d/nestlabs}
@@ -36,11 +45,36 @@ LOGGER=${NH_LOGGER:-logger}
 PIDFILE=${NH_PIDFILE:-/var/run/nest-ha.pid}
 LOGFILE=${NH_LOGFILE:-/tmp/nest-ha.log}
 HEALTHY_S=${NH_HEALTHY_S:-120}
+UPDATE_WAIT_S=${NH_UPDATE_WAIT_S:-120}
 MAX_TRIES=3
 
 log() { $LOGGER -t nest-ha-boot "$*" 2>/dev/null; echo "nest-ha-boot: $*"; }
 
 stock() { log "stock Nest app this boot: $*"; exit 0; }
+
+# Copy the app to $RUN (/media/data is noexec), checked against the original.
+copy_run() {
+    mkdir -p "$RUN" && cp "$NH/nest-ha" "$RUN/nest-ha.new" && chmod 755 "$RUN/nest-ha.new" &&
+        mv -f "$RUN/nest-ha.new" "$RUN/nest-ha" || return 1
+    [ "$(md5sum < "$NH/nest-ha")" = "$(md5sum < "$RUN/nest-ha")" ]
+}
+
+running() {
+    pid=$(cat "$PIDFILE" 2>/dev/null)
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && grep -q nest-ha "/proc/$pid/cmdline" 2>/dev/null
+}
+
+# Put the previous build back (an update didn't work). $1 = why.
+rollback() {
+    v=$(cat "$NH/update-pending" 2>/dev/null)
+    if [ -f "$NH/nest-ha.prev" ]; then
+        mv -f "$NH/nest-ha.prev" "$NH/nest-ha"
+    fi
+    rm -f "$NH/update-pending" "$NH/update-trying"
+    echo "rolled back from ${v:-the update}: $1" > "$NH/update-result"
+    sync
+    log "update to ${v:-?} rolled back: $1"
+}
 
 hook() {
     [ -f "$NH/nest-ha" ] || stock "no $NH/nest-ha"
@@ -52,9 +86,7 @@ hook() {
         stock "fallback from the last boot"
     fi
     # Run copy on /media/scratch (/media/data is noexec), checked against the original.
-    mkdir -p "$RUN" && cp "$NH/nest-ha" "$RUN/nest-ha.new" && chmod 755 "$RUN/nest-ha.new" &&
-        mv -f "$RUN/nest-ha.new" "$RUN/nest-ha" || stock "can't copy the app to $RUN"
-    [ "$(md5sum < "$NH/nest-ha")" = "$(md5sum < "$RUN/nest-ha")" ] || stock "copy in $RUN is corrupt"
+    copy_run || stock "can't copy the app to $RUN (or the copy is corrupt)"
     cp "$NH/nestlabs-stub" "$RUN/nestlabs" && chmod 755 "$RUN/nestlabs" || stock "can't copy the nestlabs stand-in"
     if "$RUN/nest-ha" --boot-window >/dev/null 2>&1; then
         stock "the ring was clicked 3 times at boot"
@@ -79,6 +111,23 @@ hook() {
 }
 
 start() {
+    if running; then
+        log "nest-ha is already running"
+        return 0
+    fi
+    if [ -e "$NH/update-pending" ]; then
+        if [ -e "$NH/update-trying" ]; then
+            rollback "it stopped before connecting to Home Assistant"
+        else
+            : > "$NH/update-trying"
+            log "starting the update $(cat "$NH/update-pending"): ${UPDATE_WAIT_S} s to connect"
+            ( sleep "$UPDATE_WAIT_S"; [ -e "$NH/update-pending" ] && sh "$0" update-timeout )                 > /dev/null 2>&1 < /dev/null &
+        fi
+    fi
+    # The app may have changed since the boot copy (an update or a rollback).
+    if ! copy_run; then
+        [ -e "$NH/update-pending" ] && rollback "it couldn't be copied to $RUN" && copy_run
+    fi || { log "can't copy the app to $RUN"; return 1; }
     if [ -f "$NH/nest-ha.env" ]; then
         set -a
         . "$NH/nest-ha.env"
@@ -105,6 +154,18 @@ stop() {
     rm -f "$PIDFILE"
 }
 
+restart() {
+    stop
+    start
+}
+
+update_timeout() {
+    [ -e "$NH/update-pending" ] || return 0
+    stop
+    rollback "it didn't connect to Home Assistant within ${UPDATE_WAIT_S} s"
+    start
+}
+
 fallback() {
     log "nest-ha keeps stopping: rebooting into the stock Nest app once"
     touch "$NH/stock-once"
@@ -114,7 +175,7 @@ fallback() {
 
 status() {
     if grep -q "$NH/nest-ha" "$MONIT_RULE" 2>/dev/null; then echo "mode: nest-ha"; else echo "mode: stock"; fi
-    for f in boot-stock stock-once boot-tries; do
+    for f in boot-stock stock-once boot-tries update-pending update-trying update-result; do
         [ -e "$NH/$f" ] && echo "$f: $(cat "$NH/$f" 2>/dev/null)"
     done
     pid=$(cat "$PIDFILE" 2>/dev/null)
@@ -126,7 +187,9 @@ case "$1" in
     hook) hook ;;
     start) start ;;
     stop) stop ;;
+    restart) restart ;;
+    update-timeout) update_timeout ;;
     fallback) fallback ;;
     status) status ;;
-    *) echo "usage: $0 hook|start|stop|fallback|status" >&2; exit 2 ;;
+    *) echo "usage: $0 hook|start|stop|restart|update-timeout|fallback|status" >&2; exit 2 ;;
 esac

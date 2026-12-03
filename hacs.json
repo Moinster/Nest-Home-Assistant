@@ -1,5 +1,7 @@
 {
   "name": "Nest HA Hub",
-  "homeassistant": "2024.10.0",
-  "render_readme": true
+  "homeassistant": "2025.1.0",
+  "render_readme": true,
+  "zip_release": true,
+  "filename": "nest_ha_hub.zip"
 }

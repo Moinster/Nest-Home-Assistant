@@ -112,11 +112,15 @@ adds one guarded line to the boot script, and the rest lives in `/media/data/nes
 
 You can always get back to the Nest's own app:
 - **Settings › Nest app** on the Nest.
-- **Hold the ring while the Nest boots.**
+- **Click the ring 3 times while the Nest boots** (the screen asks).
 - **On its own:** if nest-ha keeps failing, the Nest boots its own app.
 
 While nest-ha runs, the Nest's own thermostat app and its NoLongerEvil connection are off.
 Details: [docs/boot.md](docs/boot.md).
+
+After the first install from the PC, Home Assistant can update the app itself: the
+integration has an **App** update entity, plus **Restart** and **Switch to Nest app**
+buttons. See [docs/updates.md](docs/updates.md).
 
 ## Safety
 

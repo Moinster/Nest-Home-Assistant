@@ -5,3 +5,7 @@ app/build-arm/
 
 # Real device identifiers (serial, MACs, LAN IPs) stay local
 docs/*.local.md
+
+# Built by the release workflow (scripts/package-release.sh), never committed
+custom_components/nest_ha_hub/firmware/
+dist/

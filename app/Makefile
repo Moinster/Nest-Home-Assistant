@@ -67,7 +67,11 @@ TEST_BOOTWIN := $(BUILD)/test_bootwin
 $(TEST_BOOTWIN): tests/test_bootwin.c src/bootwin.c src/bootwin.h | $(BUILD)
 	$(CC) $(CFLAGS) $(INC) tests/test_bootwin.c src/bootwin.c -o $@ -lrt
 
-test: $(TEST) $(TEST_LINK) $(TEST_UI) $(TEST_FLOW) $(TEST_RING) $(TEST_SET) $(TEST_BOOTWIN)
+TEST_UPDATE := $(BUILD)/test_update
+$(TEST_UPDATE): tests/test_update.c src/update.c src/json.c src/update.h src/json.h | $(BUILD)
+	$(CC) $(CFLAGS) $(INC) tests/test_update.c src/update.c src/json.c -o $@ -lrt
+
+test: $(TEST) $(TEST_LINK) $(TEST_UI) $(TEST_FLOW) $(TEST_RING) $(TEST_SET) $(TEST_BOOTWIN) $(TEST_UPDATE)
 	./$(TEST) tests/fixtures
 	./$(TEST_LINK) tests/fixtures
 	./$(TEST_UI)
@@ -75,6 +79,7 @@ test: $(TEST) $(TEST_LINK) $(TEST_UI) $(TEST_FLOW) $(TEST_RING) $(TEST_SET) $(TE
 	./$(TEST_RING)
 	./$(TEST_SET)
 	./$(TEST_BOOTWIN)
+	./$(TEST_UPDATE)
 
 # Render every screen with sample data (headless) to $(SHOTS)/*.png
 SHOTS ?= $(BUILD)/screenshots

@@ -4,6 +4,9 @@ It replaced the project's earlier automation blueprint (same JSON). Topics (base
 nest_ha/<node id>/ui) are described in docs/ui.md:
   entities, state/<entity_id>, weather, forecast, pages, layout, theme  (HA -> Nest, retained)
   cmd                                                             (Nest -> HA)
+and the system topics (base nest_ha/<node id>/system, docs/updates.md):
+  info   app version, boot mode, uptime, update progress           (Nest -> HA, retained)
+  cmd    reboot, stock, update                                     (HA -> Nest, not retained)
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ from homeassistant.core import CoreState, Event, HomeAssistant, callback
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_track_time_interval,
@@ -42,7 +46,10 @@ from .const import (
     DEFAULT_THEME,
     GLANCE_MAX,
     PAGES_INTERVAL_MIN,
+    SIGNAL_SYSTEM,
     TOPIC_PREFIX,
+    TOPIC_SYSTEM_CMD,
+    TOPIC_SYSTEM_INFO,
     WEATHER_INTERVAL_MIN,
 )
 
@@ -58,6 +65,7 @@ class NestHub:
     def __init__(self, hass: HomeAssistant, node_id: str, options: dict[str, Any]) -> None:
         self.hass = hass
         self.node_id = node_id
+        self.options = dict(options)
         self.base = f"{TOPIC_PREFIX}/{node_id}/ui"
         self.entities: list[str] = list(options.get(CONF_ENTITIES, []))
         self.rooms: list[str] = list(options.get(CONF_ROOMS, []))
@@ -69,6 +77,11 @@ class NestHub:
         self.accent: str | None = options.get(CONF_ACCENT)
         self.accent_hex: str | None = options.get(CONF_ACCENT_HEX)
         self.room_items: list[dict[str, str]] = []
+        # From nest_ha/<node>/system/info and .../status (docs/updates.md).
+        self.online = False
+        self.info: dict[str, Any] | None = None
+        self.info_received: Any = None          # when info last arrived (for uptime)
+        self.signal = SIGNAL_SYSTEM.format(node_id)
         self._unsubs: list[Any] = []
         self._state_unsub: Any = None
         self._lock = asyncio.Lock()   # commands in order
@@ -79,6 +92,8 @@ class NestHub:
         self._unsubs.append(await mqtt.async_subscribe(
             self.hass, f"{TOPIC_PREFIX}/{self.node_id}/status", self._on_status))
         self._unsubs.append(await mqtt.async_subscribe(self.hass, f"{self.base}/cmd", self._on_cmd))
+        self._unsubs.append(await mqtt.async_subscribe(
+            self.hass, f"{TOPIC_PREFIX}/{self.node_id}/{TOPIC_SYSTEM_INFO}", self._on_info))
         if self.weather:
             self._unsubs.append(async_track_state_change_event(
                 self.hass, [self.weather, "sun.sun"], self._on_weather_change))
@@ -248,8 +263,29 @@ class NestHub:
     @callback
     def _on_status(self, msg: mqtt.ReceiveMessage) -> None:
         # The Nest app publishes "online" (retained) whenever it (re)connects.
-        if msg.payload == "online":
+        online = msg.payload == "online"
+        if online:
             self._run(self.async_announce())
+        if online != self.online:
+            self.online = online
+            async_dispatcher_send(self.hass, self.signal)
+
+    @callback
+    def _on_info(self, msg: mqtt.ReceiveMessage) -> None:
+        try:
+            info = json.loads(msg.payload)
+        except (TypeError, ValueError):
+            return
+        if not isinstance(info, dict) or not isinstance(info.get("version"), str):
+            return
+        self.info = info
+        self.info_received = dt_util.utcnow()
+        async_dispatcher_send(self.hass, self.signal)
+
+    async def async_send_system(self, payload: dict[str, Any]) -> None:
+        """A command for the Nest app (never retained: it would repeat after every reconnect)."""
+        await mqtt.async_publish(self.hass, f"{TOPIC_PREFIX}/{self.node_id}/{TOPIC_SYSTEM_CMD}",
+                                 json.dumps(payload), retain=False)
 
     @callback
     def _on_state(self, event: Event) -> None:

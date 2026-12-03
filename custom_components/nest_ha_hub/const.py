@@ -19,6 +19,21 @@ CONF_ACCENT_HEX = "accent_hex"
 DEFAULT_NODE_ID = "nest_ha"
 TOPIC_PREFIX = "nest_ha"
 
+# System topics (docs/updates.md): nest_ha/<node>/system/info (Nest -> HA, retained) and
+# nest_ha/<node>/system/cmd (HA -> Nest, never retained).
+TOPIC_SYSTEM_INFO = "system/info"
+TOPIC_SYSTEM_CMD = "system/cmd"
+SIGNAL_SYSTEM = "nest_ha_hub_system_{}"   # .format(node_id): info or availability changed
+
+# The nest-ha build bundled with the integration (by the release workflow), served to the
+# Nest over HTTP with a short-lived token.
+FIRMWARE_DIR = "firmware"
+FIRMWARE_MANIFEST = "firmware.json"
+FIRMWARE_URL = "/api/nest_ha_hub/firmware/{token}"
+FIRMWARE_TOKEN_TTL_S = 900
+UPDATE_TIMEOUT_S = 600
+RELEASES_URL = "https://github.com/Moinster/Nest-Home-Assistant/releases"
+
 GLANCE_MAX = 5
 PAGE_ITEMS_MAX = 5
 FORECAST_DAYS = 5

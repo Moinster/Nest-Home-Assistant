@@ -235,6 +235,7 @@ static void handle_publish(mqtt_client *c, unsigned char type, unsigned char *bo
     off = 2 + tl;
     if ((type >> 1) & 0x03) off += 2; /* QoS>0 packet id; we only subscribe at QoS 0 */
     if (off > len) return;
+    c->last_retain = type & 1;   /* a retained message (sent on subscribe) */
     if (c->on_msg) c->on_msg(topic, (const char *)body + off, len - off, c->cb_ctx);
 }
 

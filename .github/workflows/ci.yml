@@ -1,0 +1,30 @@
+# Tests on every push and pull request: the app (host build + unit tests, in the toolchain
+# image), the boot scripts (fake Nest in Alpine), the HA integration, the ARM build.
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: App unit tests and screenshots
+        run: bash scripts/test.sh
+      - name: ARM build (the Nest's 2008 toolchain)
+        run: bash scripts/build-arm.sh && file app/build-arm/nest-ha
+      - name: Versions agree
+        run: bash scripts/package-release.sh
+  boot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/test-boot.sh
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/test-integration.sh
